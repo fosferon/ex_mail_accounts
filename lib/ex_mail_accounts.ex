@@ -206,7 +206,9 @@ defmodule ExMailAccounts do
   `X-*`, `List-*`, `In-Reply-To`, `References`, `Message-ID`, `Auto-Submitted` and
   `Precedence` (any case) with a plain token name and a text value, which is flattened
   like the subject; every other header (From, Sender, Resent-*, Return-Path, Content-*,
-  Date, Disposition-Notification-To, ...) is dropped. Any resolver error, raise or
+  Date, Disposition-Notification-To, ...) is dropped. The message gets a
+  `Message-ID` of `<32 random hex@the account's domain>` unless the caller supplied a
+  well-formed one (`<left@right>`). Any resolver error, raise or
   unexpected return is `{:error, :no_account}`.
 
   Every call with a resolvable account or owner writes exactly one `mail_deliveries` row

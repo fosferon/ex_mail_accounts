@@ -177,7 +177,7 @@ defmodule ExMailAccounts.Deliver do
            bcc: bcc,
            reply_to: reply_to,
            subject: subject,
-           headers: headers(email.headers)
+           headers: with_message_id(headers(email.headers), account)
        }}
     else
       _ -> :error
@@ -253,6 +253,27 @@ defmodule ExMailAccounts.Deliver do
   end
 
   defp headers(_), do: %{}
+
+  @message_id ~r/\A<[!#-;=?-~]+@[!#-;=?-~]+>\z/
+
+  # One Message-ID, under that exact name: the caller's when it is well formed, else
+  # `<32 hex @ the account's domain>` (gen_smtp would otherwise use the local host name).
+  defp with_message_id(headers, %Account{email_address: address}) do
+    {ids, rest} = Map.split_with(headers, fn {k, _} -> String.downcase(k) == "message-id" end)
+
+    id =
+      case Map.values(ids) do
+        [id] -> if Regex.match?(@message_id, id), do: id, else: new_message_id(address)
+        _ -> new_message_id(address)
+      end
+
+    Map.put(rest, "Message-ID", id)
+  end
+
+  defp new_message_id(address) do
+    [_, domain] = String.split(address, "@", parts: 2)
+    "<" <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower) <> "@" <> domain <> ">"
+  end
 
   defp allowed_header?("x-" <> _), do: true
   defp allowed_header?("list-" <> _), do: true

@@ -246,6 +246,27 @@ defmodule ExMailAccounts.DeliverTest do
       refute data =~ "2001"
     end
 
+    test "Message-ID is ours unless the caller supplied a well-formed one", %{server: server} do
+      account!(server, %{send_mode: "real"})
+
+      emails = [
+        message(),
+        header(message(), "message-id", "<caller.1@example.org>"),
+        header(message(), "Message-ID", "not an id\r\nBcc: v@example.com")
+      ]
+
+      for e <- emails, do: assert({:ok, :sent} = ExMailAccounts.deliver(e, @owner, @real))
+      [d1, d2, d3] = Enum.map(TestSMTPServer.messages(server), fn {_, _, d} -> head(d) end)
+
+      ours = ~r/\A<[0-9a-f]{32}@shop\.example>\z/
+      assert [id1] = hdr(d1, "Message-ID")
+      assert id1 =~ ours
+      assert hdr(d2, "Message-ID") == ["<caller.1@example.org>"]
+      assert [id3] = hdr(d3, "Message-ID")
+      assert id3 =~ ours
+      assert id1 != id3
+    end
+
     test "wrong password: delivery_failed, a failed row, and the password nowhere (Review Focus 3)",
          %{server: server} do
       account!(server, %{send_mode: "real"}, "Wrong-" <> @secret)
