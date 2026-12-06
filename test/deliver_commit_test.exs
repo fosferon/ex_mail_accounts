@@ -82,7 +82,7 @@ defmodule ExMailAccounts.DeliverCommitTest do
              end)
 
     assert [_] = TestSMTPServer.messages(server)
-    assert [%{status: "sent"}] = ExMailAccounts.list_deliveries(owner)
+    assert {:ok, [%{status: "sent"}]} = ExMailAccounts.list_deliveries(owner)
   end
 
   test "a failed row write inside a caller's transaction does not abort it",
@@ -102,7 +102,7 @@ defmodule ExMailAccounts.DeliverCommitTest do
                :ok
              end)
 
-    assert [%{status: "captured", text_body: "plain body"}] =
+    assert {:ok, [%{status: "captured", text_body: "plain body"}]} =
              ExMailAccounts.list_deliveries(owner)
   end
 end

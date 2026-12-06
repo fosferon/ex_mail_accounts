@@ -127,13 +127,13 @@ defmodule ExMailAccounts.ReadmeTest do
     assert {:ok, :captured} =
              ExMailAccounts.deliver(email, {"site", 3}, context: "order 1042", max_mode: :sandbox)
 
-    assert [%ExMailAccounts.Delivery{status: "captured", context: "order 1042"} | _] =
+    assert {:ok, [%ExMailAccounts.Delivery{status: "captured", context: "order 1042"} | _]} =
              ExMailAccounts.list_deliveries({"site", 3})
 
     # an owner with no account: no_account and a refused row; a scope that is no owner: no row
     assert {:error, :no_account} = ExMailAccounts.deliver(email, {"site", 999})
 
-    assert [%{status: "refused", reason: "no_account"}] =
+    assert {:ok, [%{status: "refused", reason: "no_account"}]} =
              ExMailAccounts.list_deliveries({"site", 999})
 
     before = TestRepo.aggregate(ExMailAccounts.Delivery, :count)

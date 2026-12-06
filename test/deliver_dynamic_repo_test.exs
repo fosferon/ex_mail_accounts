@@ -51,7 +51,7 @@ defmodule ExMailAccounts.DeliverDynamicRepoTest do
     msg = new() |> to("ann@example.org") |> subject("Hello") |> text_body("body")
     assert {:ok, :captured} = ExMailAccounts.deliver(msg, owner)
 
-    assert [%{status: "captured"}] = ExMailAccounts.list_deliveries(owner)
+    assert {:ok, [%{status: "captured"}]} = ExMailAccounts.list_deliveries(owner)
 
     TestRepo.put_dynamic_repo(TestRepo)
     {type, id} = owner

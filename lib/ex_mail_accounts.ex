@@ -299,30 +299,30 @@ defmodule ExMailAccounts do
   def deliver(email, scope, opts \\ []), do: ExMailAccounts.Deliver.deliver(email, scope, opts)
 
   @doc """
-  An owner's delivery log, newest first. `limit:` default 50, at most 500. Returns `[]`
-  on bad input; never raises.
+  An owner's delivery log, newest first. `limit:` default 50, at most 500. Returns
+  `{:ok, list}`, or `{:error, :invalid}` for a bad owner, bad opts or a missing repo;
+  never raises.
   """
-  @spec list_deliveries(owner, keyword) :: [ExMailAccounts.Delivery.t()]
+  @spec list_deliveries(owner, keyword) :: {:ok, [ExMailAccounts.Delivery.t()]} | {:error, reason}
   def list_deliveries(owner, opts \\ [])
 
   def list_deliveries(owner, opts) when is_list(opts) do
     with {:ok, repo, rp} <- config(opts),
          {:ok, {type, id}} <- normalize_owner(owner) do
-      ExMailAccounts.Delivery
-      |> where([d], d.owner_type == ^type and d.owner_id == ^id)
-      |> order_by([d], desc: d.inserted_at, desc: d.id)
-      |> limit(^deliveries_limit(opts))
-      |> repo.all(rp)
-    else
-      _ -> []
+      {:ok,
+       ExMailAccounts.Delivery
+       |> where([d], d.owner_type == ^type and d.owner_id == ^id)
+       |> order_by([d], desc: d.inserted_at, desc: d.id)
+       |> limit(^deliveries_limit(opts))
+       |> repo.all(rp)}
     end
   rescue
-    _ -> []
+    _ -> {:error, :invalid}
   catch
-    _, _ -> []
+    _, _ -> {:error, :invalid}
   end
 
-  def list_deliveries(_, _), do: []
+  def list_deliveries(_, _), do: {:error, :invalid}
 
   defp deliveries_limit(opts) do
     case Keyword.get(opts, :limit) do

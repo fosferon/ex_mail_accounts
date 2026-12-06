@@ -230,7 +230,10 @@ defmodule ExMailAccountsTest do
       try do
         assert {:error, :invalid} = ExMailAccounts.create_account(@owner, @attrs)
         assert {:error, :invalid} = ExMailAccounts.get_account(Ecto.UUID.generate())
+        assert {:error, :invalid} = ExMailAccounts.list_deliveries(@owner)
+        assert {:error, :invalid} = ExMailAccounts.set_default(Ecto.UUID.generate())
         assert {:ok, _} = ExMailAccounts.create_account(@owner, @attrs, repo: TestRepo)
+        assert {:ok, []} = ExMailAccounts.list_deliveries(@owner, repo: TestRepo)
       after
         Application.put_env(:ex_mail_accounts, :repo, TestRepo)
       end

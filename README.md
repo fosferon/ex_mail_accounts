@@ -251,10 +251,12 @@ What `deliver/3` does:
 - `deliver/3` never raises on bad input. Telemetry: a `[:ex_mail_accounts, :deliver]` span with
   metadata `account_id`, `owner_type`, `mode` and `status`.
 
-Read the log with `list_deliveries/2`, newest first (`limit:` default 50, at most 500):
+Read the log with `list_deliveries/2`, newest first (`limit:` default 50, at most 500). It
+returns `{:ok, list}`, or `{:error, :invalid}` for a bad owner, bad options or a missing repo:
 
 ```elixir
-[%ExMailAccounts.Delivery{status: "captured"} | _] = ExMailAccounts.list_deliveries({"site", 3})
+{:ok, [%ExMailAccounts.Delivery{status: "captured"} | _]} =
+  ExMailAccounts.list_deliveries({"site", 3})
 ```
 
 ## Test a connection

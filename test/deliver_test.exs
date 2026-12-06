@@ -567,14 +567,19 @@ defmodule ExMailAccounts.DeliverTest do
         {:ok, :captured} = ExMailAccounts.deliver(subject(message(), "n#{i}"), @owner)
       end
 
-      assert Enum.map(ExMailAccounts.list_deliveries(@owner), & &1.subject) == ~w(n3 n2 n1)
-      assert Enum.map(ExMailAccounts.list_deliveries(@owner, limit: 2), & &1.subject) == ~w(n3 n2)
-      assert length(ExMailAccounts.list_deliveries(@owner, limit: 10_000)) == 3
-      assert length(ExMailAccounts.list_deliveries(@owner, limit: -1)) == 3
-      assert ExMailAccounts.list_deliveries({"site", "other"}) == []
-      assert ExMailAccounts.list_deliveries(:bad) == []
-      assert ExMailAccounts.list_deliveries(@owner, :bad) == []
-      assert ExMailAccounts.list_deliveries(@owner, repo: NotARepo) == []
+      subjects = fn opts ->
+        {:ok, list} = ExMailAccounts.list_deliveries(@owner, opts)
+        Enum.map(list, & &1.subject)
+      end
+
+      assert subjects.([]) == ~w(n3 n2 n1)
+      assert subjects.(limit: 2) == ~w(n3 n2)
+      assert length(subjects.(limit: 10_000)) == 3
+      assert length(subjects.(limit: -1)) == 3
+      assert ExMailAccounts.list_deliveries({"site", "other"}) == {:ok, []}
+      assert ExMailAccounts.list_deliveries(:bad) == {:error, :invalid}
+      assert ExMailAccounts.list_deliveries(@owner, :bad) == {:error, :invalid}
+      assert ExMailAccounts.list_deliveries(@owner, repo: NotARepo) == {:error, :invalid}
     end
   end
 end
