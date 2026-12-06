@@ -230,6 +230,27 @@ defmodule ExMailAccounts.SMTPTest do
       assert data =~ "Subject: Hi"
     end
 
+    test "refuses to send unless the app env ceiling is :real", %{server: server} do
+      acc = account!(local(server.port))
+      email = Swoosh.Email.new(to: "x@example.org", subject: "s", text_body: "b")
+      old = Application.get_env(:ex_mail_accounts, :max_mode)
+
+      try do
+        for ceiling <- [:sandbox, "real", nil] do
+          if ceiling,
+            do: Application.put_env(:ex_mail_accounts, :max_mode, ceiling),
+            else: Application.delete_env(:ex_mail_accounts, :max_mode)
+
+          assert {:error, "sending is disabled on this host"} =
+                   SMTP.deliver(email, opts!(acc))
+        end
+      after
+        Application.put_env(:ex_mail_accounts, :max_mode, old)
+      end
+
+      assert TestSMTPServer.messages(server) == []
+    end
+
     test "a rejected login is a redacted error", %{server: server} do
       Agent.update(server.agent, &%{&1 | mode: :reject_auth})
       acc = account!(local(server.port))

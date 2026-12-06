@@ -1,21 +1,20 @@
 defmodule ExMailAccounts.SMTP do
-  @moduledoc """
-  SMTP transport: per-call Swoosh adapter options, a bounded send, and a bounded session
-  probe for the connection test.
-
-  All network work runs in a task under `ExMailAccounts.TaskSupervisor`, started with
-  `async_nolink` and cut off with `:brutal_kill` at the bound. `gen_smtp_client` reads
-  server replies with a hardcoded twenty-minute timeout, so the bound has to be imposed
-  from outside; a crash or hang in the task never reaches the caller.
-
-  No plain-text AUTH to a remote server: without SSL, a relay that is not a loopback
-  address (`127.0.0.0/8`, `::1`, `localhost`) always gets `tls: :always`, whatever the
-  stored `"tls"` says. The stored `"never"`/`"if_available"` is honoured only on loopback
-  (a local relay or mail catcher). With SSL, `tls` is `:never` (already encrypted).
-
-  Errors leave this module only as `ExMailAccounts.Redact` text or the fixed messages
-  below.
-  """
+  @moduledoc false
+  # SMTP transport: per-call Swoosh adapter options, a bounded send, and a bounded session
+  # probe for the connection test.
+  #
+  # All network work runs in a task under `ExMailAccounts.TaskSupervisor`, started with
+  # `async_nolink` and cut off with `:brutal_kill` at the bound. `gen_smtp_client` reads
+  # server replies with a hardcoded twenty-minute timeout, so the bound has to be imposed
+  # from outside; a crash or hang in the task never reaches the caller.
+  #
+  # No plain-text AUTH to a remote server: without SSL, a relay that is not a loopback
+  # address (`127.0.0.0/8`, `::1`, `localhost`) always gets `tls: :always`, whatever the
+  # stored `"tls"` says. The stored `"never"`/`"if_available"` is honoured only on loopback
+  # (a local relay or mail catcher). With SSL, `tls` is `:never` (already encrypted).
+  #
+  # Errors leave this module only as `ExMailAccounts.Redact` text or the fixed messages
+  # below.
 
   alias ExMailAccounts.{Account, Redact}
 
@@ -66,12 +65,20 @@ defmodule ExMailAccounts.SMTP do
 
   @doc """
   Sends `email` through `Swoosh.Adapters.SMTP` with `options` (from `adapter_options/2`),
-  bounded at `timeout` ms (default 30 s). Returns `:ok` or `{:error, text}`. A timeout
+  bounded at `timeout` ms (default 30 s). Returns `:ok` or `{:error, text}`.
+  A second line of defence behind `capability/2`: unless the app env ceiling is `:real`
+  it sends nothing and returns `{:error, "sending is disabled on this host"}`. A timeout
   (the bound, or a socket timeout) is `"timeout (the message may have been sent)"`: the
   session may have been cut off after the server accepted the message.
   """
   @spec deliver(Swoosh.Email.t(), keyword, pos_integer) :: :ok | {:error, String.t()}
   def deliver(email, options, timeout \\ @deliver_timeout) do
+    if ExMailAccounts.Mode.max_mode([]) == :real,
+      do: send_bounded(email, options, timeout),
+      else: {:error, "sending is disabled on this host"}
+  end
+
+  defp send_bounded(email, options, timeout) do
     port = options[:port]
     ssl = options[:ssl] == true
 
