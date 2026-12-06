@@ -20,10 +20,15 @@ defmodule ExMailAccounts.DeliverCommitTest do
     owner = {"site", "commit-#{System.unique_integer([:positive])}"}
     server = TestSMTPServer.start(username: @user, password: @secret)
 
+    # Runs even when a test fails; each step is independent, and the sandbox always goes
+    # back to :manual.
     on_exit(fn ->
-      TestSMTPServer.stop(server)
-      cleanup(owner)
-      Sandbox.mode(TestRepo, :manual)
+      try do
+        TestSMTPServer.stop(server)
+        cleanup(owner)
+      after
+        Sandbox.mode(TestRepo, :manual)
+      end
     end)
 
     %{owner: owner, server: server}
@@ -35,7 +40,13 @@ defmodule ExMailAccounts.DeliverCommitTest do
         from(a in Account, where: a.owner_type == ^type and a.owner_id == ^id, select: a.id)
       )
 
-    for aid <- ids, do: {:ok, _} = ExMailAccounts.delete_account(aid)
+    # delete_account removes each account's secret; the direct deletes below catch anything
+    # it left behind.
+    for aid <- ids, do: _ = ExMailAccounts.delete_account(aid)
+
+    TestRepo.delete_all(
+      from(s in "ex_secrets", where: s.owner_type == "mail_account" and s.owner_id in ^ids)
+    )
 
     TestRepo.delete_all(
       from(a in "ex_secrets_audit",
@@ -43,6 +54,7 @@ defmodule ExMailAccounts.DeliverCommitTest do
       )
     )
 
+    TestRepo.delete_all(from(a in Account, where: a.owner_type == ^type and a.owner_id == ^id))
     TestRepo.delete_all(from(d in Delivery, where: d.owner_type == ^type and d.owner_id == ^id))
   end
 

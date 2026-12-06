@@ -51,6 +51,22 @@ defmodule ExMailAccounts.SMTPTest do
     acc
   end
 
+  # Holds a listener on a free port while the account is set up and closes it right before
+  # the test dials. Another process could grab the port in between, so a run that does not
+  # see "connection refused" is retried with a fresh port.
+  defp refused_test(attempts) do
+    {:ok, l} = :gen_tcp.listen(0, ip: {127, 0, 0, 1})
+    {:ok, port} = :inet.port(l)
+    acc = account!(local(port), %{name: "refused-#{attempts}"})
+    :ok = :gen_tcp.close(l)
+
+    {us, {:ok, tested}} = :timer.tc(fn -> no_leak(fn -> ExMailAccounts.test(acc.id) end) end)
+
+    if tested.last_error != "connection refused" and attempts > 1,
+      do: refused_test(attempts - 1),
+      else: {us, tested}
+  end
+
   defp local(port, extra \\ %{}) do
     Map.merge(
       %{
@@ -98,12 +114,7 @@ defmodule ExMailAccounts.SMTPTest do
     end
 
     test "nothing listening fails quickly with connection refused" do
-      {:ok, l} = :gen_tcp.listen(0, ip: {127, 0, 0, 1})
-      {:ok, port} = :inet.port(l)
-      :gen_tcp.close(l)
-      acc = account!(local(port))
-
-      {us, {:ok, tested}} = :timer.tc(fn -> no_leak(fn -> ExMailAccounts.test(acc.id) end) end)
+      assert {us, tested} = refused_test(5)
       assert tested.last_test_status == "failed"
       assert tested.last_error == "connection refused"
       assert us < 5_000_000

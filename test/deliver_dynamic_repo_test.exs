@@ -7,7 +7,7 @@ defmodule ExMailAccounts.DeliverDynamicRepoTest do
   import Swoosh.Email, except: [from: 2]
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias ExMailAccounts.{Account, Delivery, TestRepo}
+  alias ExMailAccounts.{Delivery, TestRepo}
 
   setup do
     Sandbox.mode(TestRepo, :auto)

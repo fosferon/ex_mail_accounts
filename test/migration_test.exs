@@ -10,7 +10,14 @@ defmodule ExMailAccounts.MigrationTest do
   end
 
   test "up twice raises nothing" do
-    assert %{rows: []} = TestRepo.query!("select 1 from mail_deliveries limit 1")
+    # The table exists; other tests may have left rows, so look only at a fresh owner.
+    owner_id = "migration-#{System.unique_integer([:positive])}"
+
+    assert %{rows: [[0]]} =
+             TestRepo.query!(
+               "select count(*)::int from mail_deliveries where owner_type = 'site' and owner_id = $1",
+               [owner_id]
+             )
 
     Ecto.Migrator.run(TestRepo, [{2, ExMailAccounts.TestMigrationAgain}], :up,
       all: true,
