@@ -344,8 +344,10 @@ defmodule ExMailAccounts.Deliver do
 
   defp insert(repo, rp, row) do
     detach = repo.in_transaction?()
+    dynamic = repo.get_dynamic_repo()
 
     write = fn ->
+      repo.put_dynamic_repo(dynamic)
       if detach, do: Process.delete(:"$callers")
       repo.insert!(row, rp)
       :ok
