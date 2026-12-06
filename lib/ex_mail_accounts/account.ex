@@ -55,7 +55,13 @@ defmodule ExMailAccounts.Account do
   @settings_keys ~w(host port ssl tls username)
   @tls ~w(always never if_available)
 
-  @doc "Changeset for the caller-editable fields. Owner is set by the context, not cast."
+  @doc """
+  Changeset for the caller-editable fields. Owner is set by the context, not cast.
+
+  It does not clear the stored password or the last test result when connection settings
+  change; that happens only in `ExMailAccounts.update_account/3`, which hosts must use to
+  edit accounts. Writing this changeset directly through a repo skips those resets.
+  """
   def changeset(%__MODULE__{} = account, attrs) do
     account
     |> cast(attrs, @cast, empty_values: [])

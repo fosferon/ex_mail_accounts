@@ -290,6 +290,7 @@ defmodule ExMailAccounts.SMTPTest do
       settings = Map.put(acc.settings, "host", "smtp.other.example")
       assert {:ok, up} = ExMailAccounts.update_account(acc.id, %{settings: settings})
       assert up.credential_ref == nil
+      assert up.last_test_at == nil
       assert up.last_test_status == nil
       assert up.last_error == nil
       assert {:error, :not_found} = ExSecrets.describe(ref, repo: TestRepo)
@@ -314,32 +315,53 @@ defmodule ExMailAccounts.SMTPTest do
       end
     end
 
-    for {key, value} <- [{"port", 2626}, {"username", "someone-else"}, {"ssl", true}] do
-      test "changing #{key} keeps the credential and the last test", %{server: server} do
+    for {key, value} <- [
+          {"port", 2626},
+          {"username", "someone-else"},
+          {"ssl", true},
+          {"tls", "if_available"}
+        ] do
+      test "changing #{key} keeps the credential and resets the last test", %{server: server} do
         acc = account!(local(server.port))
-        {:ok, acc} = ExMailAccounts.test(acc.id)
+        {:ok, acc} = ExMailAccounts.test(acc.id, connect_to: {"127.0.0.1", 1})
+        assert acc.last_test_status == "failed"
+        assert acc.last_error
         ref = acc.credential_ref
 
         settings = Map.put(acc.settings, unquote(key), unquote(Macro.escape(value)))
         assert {:ok, up} = ExMailAccounts.update_account(acc.id, %{settings: settings})
         assert up.credential_ref == ref
-        assert up.last_test_status == "ok"
+        assert up.last_test_at == nil
+        assert up.last_test_status == nil
+        assert up.last_error == nil
         assert {:ok, @secret} = ExMailAccounts.fetch_password(up)
       end
     end
 
-    test "changing tls or other fields keeps the credential", %{server: server} do
+    test "removing port resets the last test", %{server: server} do
+      acc = account!(local(server.port))
+      {:ok, acc} = ExMailAccounts.test(acc.id)
+      settings = Map.delete(acc.settings, "port")
+      assert {:ok, up} = ExMailAccounts.update_account(acc.id, %{settings: settings})
+      assert up.credential_ref == acc.credential_ref
+      assert up.last_test_at == nil and up.last_test_status == nil
+    end
+
+    test "unchanged connection settings and other fields keep the credential and the last test",
+         %{server: server} do
       acc = account!(local(server.port))
       {:ok, acc} = ExMailAccounts.test(acc.id)
       ref = acc.credential_ref
 
       assert {:ok, up} =
                ExMailAccounts.update_account(acc.id, %{
-                 settings: Map.put(acc.settings, "tls", "if_available"),
+                 settings: Map.new(acc.settings),
                  display_name: "Other",
                  name: "renamed",
                  send_mode: "real"
                })
+
+      assert up.last_test_at == acc.last_test_at
 
       assert up.credential_ref == ref
       assert up.last_test_status == "ok"

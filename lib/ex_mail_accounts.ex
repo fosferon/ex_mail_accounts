@@ -43,10 +43,14 @@ defmodule ExMailAccounts do
 
   Changing the `"host"` setting (compared trimmed and case-insensitively, including
   removing it) clears the stored password: the account's own ex_secrets secret is
-  deleted, `credential_ref`, `last_test_status` and `last_error` become nil, all in one
-  atomic unit, so a password is never sent to a server it was not entered for. Changing
-  `"port"`, `"username"`, `"ssl"`, `"tls"` or any other field keeps it (STARTTLS is forced
-  for non-loopback hosts, so those changes stay on the same server).
+  deleted and `credential_ref` becomes nil, all in one atomic unit, so a password is never
+  sent to a server it was not entered for. Changing `"port"`, `"username"`, `"ssl"` or
+  `"tls"` keeps the password (STARTTLS is forced for non-loopback hosts, so those changes
+  stay on the same server).
+
+  Any change of host, port, username, ssl or tls (including removing one) resets
+  `last_test_at`, `last_test_status` and `last_error` to nil: the old result describes a
+  connection that no longer exists. Other fields keep both.
   """
   @spec update_account(String.t(), map | keyword, keyword) ::
           {:ok, Account.t()} | {:error, reason}
@@ -60,34 +64,58 @@ defmodule ExMailAccounts do
         with {:ok, account} <- fetch(repo, rp, id) do
           changeset = Account.changeset(account, attrs)
 
-          if changeset.valid? and host_changed?(account, changeset) do
-            with :ok <- delete_secret(account, opts) do
-              changeset
-              |> Ecto.Changeset.change(
-                credential_ref: nil,
-                last_test_status: nil,
-                last_error: nil
-              )
-              |> write(:update, repo, rp)
-            end
-          else
-            write(changeset, :update, repo, rp)
+          cond do
+            not changeset.valid? ->
+              write(changeset, :update, repo, rp)
+
+            host_changed?(account, changeset) ->
+              with :ok <- delete_secret(account, opts) do
+                changeset
+                |> Ecto.Changeset.change(credential_ref: nil)
+                |> reset_last_test()
+                |> write(:update, repo, rp)
+              end
+
+            connection_changed?(account, changeset) ->
+              changeset |> reset_last_test() |> write(:update, repo, rp)
+
+            true ->
+              write(changeset, :update, repo, rp)
           end
         end
       end)
     end
   end
 
+  defp reset_last_test(changeset),
+    do:
+      Ecto.Changeset.change(changeset, last_test_at: nil, last_test_status: nil, last_error: nil)
+
   # Only the host can send the credential to someone else's server: with STARTTLS forced
   # for every non-loopback host, a port, username or ssl change stays on the same server.
   defp host_changed?(account, changeset) do
+    case settings_change(account, changeset) do
+      {old, new} -> host_key(old["host"]) != host_key(new["host"])
+      nil -> false
+    end
+  end
+
+  @connection_keys ~w(port username ssl tls)
+
+  defp connection_changed?(account, changeset) do
+    case settings_change(account, changeset) do
+      {old, new} -> Enum.any?(@connection_keys, &(Map.get(old, &1) != Map.get(new, &1)))
+      nil -> false
+    end
+  end
+
+  defp settings_change(account, changeset) do
     case Ecto.Changeset.fetch_change(changeset, :settings) do
       {:ok, new} when is_map(new) ->
-        old = if is_map(account.settings), do: account.settings, else: %{}
-        host_key(old["host"]) != host_key(new["host"])
+        {if(is_map(account.settings), do: account.settings, else: %{}), new}
 
       _ ->
-        false
+        nil
     end
   end
 
