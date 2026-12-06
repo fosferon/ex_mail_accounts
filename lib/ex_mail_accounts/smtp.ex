@@ -28,7 +28,9 @@ defmodule ExMailAccounts.SMTP do
 
   `ssl: true` is implicit TLS (typically 465): the peer-verification options go in both
   `tls_options` and `sockopts` (gen_smtp uses `sockopts` for the initial SSL connect), and
-  `tls` is `:never`. Without SSL, see the moduledoc for how `tls` is chosen. Never raises.
+  `tls` is `:never`. Without SSL, see the moduledoc for how `tls` is chosen. `retries: 0`:
+  the send bound caps the time, and a retry after DATA could deliver the message twice.
+  Never raises.
   """
   @spec adapter_options(Account.t(), String.t()) :: {:ok, keyword} | {:error, String.t()}
   def adapter_options(%Account{settings: settings}, password) do
@@ -52,7 +54,7 @@ defmodule ExMailAccounts.SMTP do
         ssl: ssl,
         tls: tls,
         auth: :always,
-        retries: 1,
+        retries: 0,
         no_mx_lookups: true,
         tls_options: verify
       ]

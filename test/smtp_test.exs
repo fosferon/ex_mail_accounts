@@ -495,7 +495,8 @@ defmodule ExMailAccounts.SMTPTest do
       assert opts[:ssl] == true
       assert opts[:tls] == :never
       assert opts[:auth] == :always
-      assert opts[:retries] == 1
+      # no retry: a retry after DATA could send the message twice
+      assert opts[:retries] == 0
       assert opts[:no_mx_lookups] == true
       assert opts[:username] == "u"
       assert opts[:password] == @secret
