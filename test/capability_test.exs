@@ -151,4 +151,9 @@ defmodule ExMailAccounts.CapabilityTest do
       assert ExMailAccounts.max_mode(max_mode: :real) == :sandbox
     end
   end
+
+  test "capability is the only mode source: Mode has no effective/2" do
+    Code.ensure_loaded!(ExMailAccounts.Mode)
+    refute function_exported?(ExMailAccounts.Mode, :effective, 2)
+  end
 end

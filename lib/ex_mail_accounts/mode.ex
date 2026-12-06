@@ -5,8 +5,6 @@ defmodule ExMailAccounts.Mode do
   The ceiling is `:real` only when the app env is `:real` and `opts[:max_mode]` is absent
   or `:real`; any other value on either side counts as `:sandbox`.
   """
-  alias ExMailAccounts.Account
-
   @doc "The ceiling: `:real` or `:sandbox`."
   @spec max_mode(keyword) :: :real | :sandbox
   def max_mode(opts) do
@@ -20,9 +18,4 @@ defmodule ExMailAccounts.Mode do
        do: :real,
        else: :sandbox
   end
-
-  @doc "`:real` only when the account's `send_mode` and the ceiling are both real."
-  @spec effective(Account.t(), keyword) :: :real | :sandbox
-  def effective(%Account{send_mode: "real"}, opts), do: max_mode(opts)
-  def effective(_, _opts), do: :sandbox
 end
