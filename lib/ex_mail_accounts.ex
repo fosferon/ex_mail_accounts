@@ -38,7 +38,15 @@ defmodule ExMailAccounts do
     end
   end
 
-  @doc "Updates an account's editable fields. The owner never changes."
+  @doc """
+  Updates an account's editable fields. The owner never changes.
+
+  Changing any of the server identity settings (`"host"`, `"port"`, `"username"`, `"ssl"`)
+  clears the stored password: the account's own ex_secrets secret is deleted,
+  `credential_ref`, `last_test_status` and `last_error` become nil, all in one atomic unit,
+  so a password is never sent to a server it was not entered for. Changing `"tls"` or any
+  other field keeps it.
+  """
   @spec update_account(String.t(), map | keyword, keyword) ::
           {:ok, Account.t()} | {:error, reason}
   def update_account(id, attrs, opts \\ [])
@@ -46,9 +54,39 @@ defmodule ExMailAccounts do
 
   def update_account(id, attrs, opts) do
     with {:ok, repo, rp} <- config(opts),
-         {:ok, attrs} <- normalize_attrs(attrs),
-         {:ok, account} <- fetch(repo, rp, id) do
-      account |> Account.changeset(attrs) |> write(:update, repo, rp)
+         {:ok, attrs} <- normalize_attrs(attrs) do
+      atomic(repo, fn ->
+        with {:ok, account} <- fetch(repo, rp, id) do
+          changeset = Account.changeset(account, attrs)
+
+          if changeset.valid? and server_changed?(account, changeset) do
+            with :ok <- delete_secret(account, opts) do
+              changeset
+              |> Ecto.Changeset.change(
+                credential_ref: nil,
+                last_test_status: nil,
+                last_error: nil
+              )
+              |> write(:update, repo, rp)
+            end
+          else
+            write(changeset, :update, repo, rp)
+          end
+        end
+      end)
+    end
+  end
+
+  @server_keys ~w(host port username ssl)
+
+  defp server_changed?(account, changeset) do
+    case Ecto.Changeset.fetch_change(changeset, :settings) do
+      {:ok, new} when is_map(new) ->
+        old = if is_map(account.settings), do: account.settings, else: %{}
+        Map.take(old, @server_keys) != Map.take(new, @server_keys)
+
+      _ ->
+        false
     end
   end
 
@@ -116,8 +154,9 @@ defmodule ExMailAccounts do
   when the account exists those also record `"failed"` with a short reason.
 
   Options besides `:repo`/`:prefix` and the ex_secrets options: `:probe_timeout` (ms,
-  default 15 000) and `:connect_to` (`{host, port}` to dial instead of the stored endpoint,
-  for tests and forwarded diagnostics).
+  default 15 000) and `:connect_to` (`{host, port}` to dial instead of the stored endpoint;
+  honoured only when `config :ex_mail_accounts, allow_connect_to: true`, which only the
+  test configuration sets, and ignored otherwise).
   """
   @spec test(String.t(), keyword) :: {:ok, Account.t()} | {:error, reason | :provider_unsupported}
   def test(id, opts \\ [])
@@ -148,11 +187,10 @@ defmodule ExMailAccounts do
           connect_to: Keyword.get(opts, :connect_to)
         ]
 
-        case ExMailAccounts.SMTP.probe(
-               ExMailAccounts.SMTP.adapter_options(account, password),
-               probe_opts
-             ) do
-          :ok -> :ok
+        with {:ok, options} <- ExMailAccounts.SMTP.adapter_options(account, password),
+             :ok <- ExMailAccounts.SMTP.probe(options, probe_opts) do
+          :ok
+        else
           {:error, text} -> {:failed, text}
         end
 

@@ -8,7 +8,13 @@ defmodule ExMailAccounts.SMTP do
   server replies with a hardcoded twenty-minute timeout, so the bound has to be imposed
   from outside; a crash or hang in the task never reaches the caller.
 
-  Errors leave this module only as `ExMailAccounts.Redact` text.
+  No plain-text AUTH to a remote server: without SSL, a relay that is not a loopback
+  address (`127.0.0.0/8`, `::1`, `localhost`) always gets `tls: :always`, whatever the
+  stored `"tls"` says. The stored `"never"`/`"if_available"` is honoured only on loopback
+  (a local relay or mail catcher). With SSL, `tls` is `:never` (already encrypted).
+
+  Errors leave this module only as `ExMailAccounts.Redact` text or the fixed messages
+  below.
   """
 
   alias ExMailAccounts.{Account, Redact}
@@ -18,48 +24,59 @@ defmodule ExMailAccounts.SMTP do
   @connect_timeout 10_000
 
   @doc """
-  Swoosh SMTP adapter options for `account` with `password`.
+  Swoosh SMTP adapter options for `account` with `password`, or `{:error, text}`.
 
   `ssl: true` is implicit TLS (typically 465): the peer-verification options go in both
   `tls_options` and `sockopts` (gen_smtp uses `sockopts` for the initial SSL connect), and
-  `tls` is forced to `:never` because a session that is already encrypted is not offered
-  STARTTLS again. Without SSL, `tls` comes from settings (`"always"` when unset).
+  `tls` is `:never`. Without SSL, see the moduledoc for how `tls` is chosen. Never raises.
   """
-  @spec adapter_options(Account.t(), String.t()) :: keyword
+  @spec adapter_options(Account.t(), String.t()) :: {:ok, keyword} | {:error, String.t()}
   def adapter_options(%Account{settings: settings}, password) do
     settings = if is_map(settings), do: settings, else: %{}
     host = trim(settings["host"])
     ssl = settings["ssl"] == true
-    tls = if ssl, do: :never, else: tls(settings["tls"])
-    verify = verify_options(host)
 
-    base = [
-      relay: host,
-      port: settings["port"],
-      username: trim(settings["username"]),
-      password: password,
-      ssl: ssl,
-      tls: tls,
-      auth: :always,
-      retries: 1,
-      no_mx_lookups: true,
-      tls_options: verify
-    ]
+    tls =
+      cond do
+        ssl -> :never
+        loopback?(host) -> tls(settings["tls"])
+        true -> :always
+      end
 
-    if ssl, do: base ++ [sockopts: verify], else: base
+    with {:ok, verify} <- verify_options(host) do
+      base = [
+        relay: host,
+        port: settings["port"],
+        username: trim(settings["username"]),
+        password: password,
+        ssl: ssl,
+        tls: tls,
+        auth: :always,
+        retries: 1,
+        no_mx_lookups: true,
+        tls_options: verify
+      ]
+
+      {:ok, if(ssl, do: base ++ [sockopts: verify], else: base)}
+    end
   end
+
+  def adapter_options(_, _), do: {:error, "the stored settings are incomplete or malformed"}
 
   @doc """
   Sends `email` through `Swoosh.Adapters.SMTP` with `options` (from `adapter_options/2`),
-  bounded at `timeout` ms (default 30 s). Returns `:ok` or `{:error, redacted_text}`.
+  bounded at `timeout` ms (default 30 s). Returns `:ok` or `{:error, text}`.
   """
   @spec deliver(Swoosh.Email.t(), keyword, pos_integer) :: :ok | {:error, String.t()}
   def deliver(email, options, timeout \\ @deliver_timeout) do
+    port = options[:port]
+    ssl = options[:ssl] == true
+
     case run_bounded(fn -> Swoosh.Adapters.SMTP.deliver(email, options) end, timeout) do
       {:ok, {:ok, _receipt}} -> :ok
-      {:ok, {:error, reason}} -> {:error, Redact.reason(reason)}
+      {:ok, {:error, reason}} -> {:error, Redact.reason(reason, port: port, ssl: ssl)}
       {:ok, _other} -> {:error, "delivery failed"}
-      :timeout -> {:error, "timeout"}
+      :timeout -> {:error, timeout_message(port, ssl, timeout)}
       {:error, :crashed} -> {:error, "delivery failed"}
     end
   end
@@ -69,11 +86,11 @@ defmodule ExMailAccounts.SMTP do
   no message is sent. `options` are `adapter_options/2` output. Options:
 
     * `:timeout` – overall bound in ms (default 15 s)
-    * `:connect_to` – `{host, port}` to dial instead of the configured endpoint; the
-      reported mismatch messages still describe the configured settings
+    * `:connect_to` – `{host, port}` to dial instead of the configured endpoint. Honoured
+      only when `config :ex_mail_accounts, allow_connect_to: true` (test configuration);
+      otherwise ignored. Messages still describe the configured settings.
 
-  Returns `:ok` or `{:error, text}`; the text is redacted or one of the fixed
-  explanations below.
+  Returns `:ok` or `{:error, text}`.
   """
   @spec probe(keyword, keyword) :: :ok | {:error, String.t()}
   def probe(options, opts \\ []) do
@@ -91,9 +108,9 @@ defmodule ExMailAccounts.SMTP do
 
       case run_bounded(fn -> open_and_close(dial) end, timeout) do
         {:ok, :ok} -> :ok
-        {:ok, {:error, reason}} -> {:error, Redact.reason(reason)}
+        {:ok, {:error, reason}} -> {:error, Redact.reason(reason, port: port, ssl: ssl)}
         {:ok, _other} -> {:error, "delivery failed"}
-        :timeout -> {:error, silence_message(port, ssl)}
+        :timeout -> {:error, timeout_message(port, ssl, timeout)}
         {:error, :crashed} -> {:error, "delivery failed"}
       end
     end
@@ -123,6 +140,16 @@ defmodule ExMailAccounts.SMTP do
       nil -> :timeout
     end
   end
+
+  @doc false
+  # What to say when the bound is hit. Interpolates integers only.
+  @spec timeout_message(term, boolean, non_neg_integer) :: String.t()
+  def timeout_message(_port, true, timeout_ms) when is_integer(timeout_ms) do
+    seconds = max(1, div(timeout_ms + 999, 1000))
+    "the server did not finish the session within #{seconds} seconds"
+  end
+
+  def timeout_message(port, ssl, _timeout_ms), do: silence_message(port, ssl == true)
 
   @doc false
   # Port 465 (and 993) is implicit TLS: the server waits for a TLS handshake and says
@@ -159,8 +186,11 @@ defmodule ExMailAccounts.SMTP do
     _, _ -> :ok
   end
 
-  defp connect_to(options, {host, port}) when is_binary(host) and is_integer(port),
-    do: options |> Keyword.put(:relay, host) |> Keyword.put(:port, port)
+  defp connect_to(options, {host, port}) when is_binary(host) and is_integer(port) do
+    if Application.get_env(:ex_mail_accounts, :allow_connect_to, false) == true,
+      do: options |> Keyword.put(:relay, host) |> Keyword.put(:port, port),
+      else: options
+  end
 
   defp connect_to(options, _), do: options
 
@@ -176,16 +206,35 @@ defmodule ExMailAccounts.SMTP do
 
   defp validate_port(_), do: {:error, "No usable port number is set for this mailbox."}
 
+  defp loopback?(host) when is_binary(host) do
+    if String.downcase(host) == "localhost" do
+      true
+    else
+      case :inet.parse_strict_address(String.to_charlist(host)) do
+        {:ok, {127, _, _, _}} -> true
+        {:ok, {0, 0, 0, 0, 0, 0, 0, 1}} -> true
+        _ -> false
+      end
+    end
+  end
+
+  defp loopback?(_), do: false
+
   defp verify_options(host) do
-    [
-      verify: :verify_peer,
-      cacerts: :public_key.cacerts_get(),
-      server_name_indication: if(is_binary(host), do: String.to_charlist(host), else: :disable),
-      depth: 99,
-      customize_hostname_check: [
-        match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
-      ]
-    ]
+    {:ok,
+     [
+       verify: :verify_peer,
+       cacerts: :public_key.cacerts_get(),
+       server_name_indication: if(is_binary(host), do: String.to_charlist(host), else: :disable),
+       depth: 99,
+       customize_hostname_check: [
+         match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
+       ]
+     ]}
+  rescue
+    _ -> {:error, "no system CA certificates available"}
+  catch
+    _, _ -> {:error, "no system CA certificates available"}
   end
 
   defp tls("never"), do: :never

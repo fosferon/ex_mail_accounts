@@ -20,11 +20,28 @@ defmodule ExMailAccounts.SMTPTest do
   end
 
   # Every test body runs under capture_log at debug level; no line may hold the password.
+  # The test SMTP server's own debug logging is silenced in TestSMTPServer.start/1
+  # (:logger module level for gen_smtp_server_session), so what is captured here is the
+  # client side: the library, Swoosh and gen_smtp_client.
   defp no_leak(fun) do
     {result, log} = with_log([level: :debug], fun)
-    refute log =~ @secret
-    refute inspect(result, limit: :infinity, printable_limit: :infinity) =~ @secret
+    shown = inspect(result, limit: :infinity, printable_limit: :infinity)
+
+    for needle <- [
+          @secret,
+          Base.encode64(@secret),
+          Base.encode64("\0" <> @user <> "\0" <> @secret)
+        ] do
+      refute log =~ needle
+      refute shown =~ needle
+    end
+
     result
+  end
+
+  defp opts!(acc) do
+    {:ok, opts} = SMTP.adapter_options(acc, @secret)
+    opts
   end
 
   defp account!(settings, attrs \\ %{}) do
@@ -205,7 +222,7 @@ defmodule ExMailAccounts.SMTPTest do
           text_body: "Hello"
         )
 
-      assert :ok = no_leak(fn -> SMTP.deliver(email, SMTP.adapter_options(acc, @secret)) end)
+      assert :ok = no_leak(fn -> SMTP.deliver(email, opts!(acc)) end)
 
       assert [{"noreply@example.com", ["someone@example.org"], data}] =
                TestSMTPServer.messages(server)
@@ -226,7 +243,7 @@ defmodule ExMailAccounts.SMTPTest do
         )
 
       assert {:error, "authentication failed"} =
-               no_leak(fn -> SMTP.deliver(email, SMTP.adapter_options(acc, @secret)) end)
+               no_leak(fn -> SMTP.deliver(email, opts!(acc)) end)
     end
 
     test "a silent server is cut off at the bound" do
@@ -242,8 +259,122 @@ defmodule ExMailAccounts.SMTPTest do
           text_body: "b"
         )
 
-      assert {:error, "timeout"} =
-               no_leak(fn -> SMTP.deliver(email, SMTP.adapter_options(acc, @secret), 300) end)
+      assert {:error, text} = no_leak(fn -> SMTP.deliver(email, opts!(acc), 300) end)
+      assert text == SMTP.silence_message(silent.port, false)
+      assert text =~ "never answered"
+    end
+  end
+
+  describe "timeout messages" do
+    test "465/993 without SSL name the mismatch; SSL names the bound in whole seconds" do
+      assert SMTP.timeout_message(465, false, 15_000) =~ ~r/port 465/i
+      assert SMTP.timeout_message(993, false, 15_000) =~ ~r/port 993/i
+
+      assert SMTP.timeout_message(465, true, 15_000) ==
+               "the server did not finish the session within 15 seconds"
+
+      assert SMTP.timeout_message(465, true, 300) ==
+               "the server did not finish the session within 1 seconds"
+
+      assert SMTP.timeout_message(2525, false, 15_000) =~ "never answered"
+    end
+  end
+
+  describe "update_account/3 and the stored password" do
+    for {key, value} <- [
+          {"host", "smtp.other.example"},
+          {"port", 2626},
+          {"username", "someone-else"},
+          {"ssl", true}
+        ] do
+      test "changing #{key} clears the credential and the last test", %{server: server} do
+        acc = account!(local(server.port))
+        {:ok, acc} = ExMailAccounts.test(acc.id)
+        assert acc.last_test_status == "ok"
+        ref = acc.credential_ref
+
+        settings = Map.put(acc.settings, unquote(key), unquote(Macro.escape(value)))
+        assert {:ok, up} = ExMailAccounts.update_account(acc.id, %{settings: settings})
+        assert up.credential_ref == nil
+        assert up.last_test_status == nil
+        assert up.last_error == nil
+        assert {:error, :not_found} = ExSecrets.describe(ref, repo: TestRepo)
+        assert {:error, :no_credential} = ExMailAccounts.fetch_password(up)
+      end
+    end
+
+    test "changing tls or other fields keeps the credential", %{server: server} do
+      acc = account!(local(server.port))
+      {:ok, acc} = ExMailAccounts.test(acc.id)
+      ref = acc.credential_ref
+
+      assert {:ok, up} =
+               ExMailAccounts.update_account(acc.id, %{
+                 settings: Map.put(acc.settings, "tls", "if_available"),
+                 display_name: "Other",
+                 name: "renamed",
+                 send_mode: "real"
+               })
+
+      assert up.credential_ref == ref
+      assert up.last_test_status == "ok"
+      assert {:ok, @secret} = ExMailAccounts.fetch_password(up)
+    end
+
+    test "a failed update leaves the credential in place", %{server: server} do
+      acc = account!(local(server.port))
+      ref = acc.credential_ref
+
+      assert {:error, :invalid} =
+               ExMailAccounts.update_account(acc.id, %{
+                 settings: Map.put(acc.settings, "host", "x"),
+                 email_address: "not an address"
+               })
+
+      assert {:ok, reloaded} = ExMailAccounts.get_account(acc.id)
+      assert reloaded.credential_ref == ref
+      assert {:ok, _} = ExSecrets.describe(ref, repo: TestRepo)
+    end
+  end
+
+  describe "connect_to gate" do
+    test "ignored unless :allow_connect_to is set; the configured host is dialled",
+         %{server: server} do
+      Application.put_env(:ex_mail_accounts, :allow_connect_to, false)
+      on_exit(fn -> Application.put_env(:ex_mail_accounts, :allow_connect_to, true) end)
+
+      silent = TestSMTPServer.start_silent()
+      on_exit(fn -> TestSMTPServer.stop_silent(silent) end)
+      acc = account!(local(server.port))
+
+      assert {:ok, tested} =
+               no_leak(fn ->
+                 ExMailAccounts.test(acc.id,
+                   connect_to: {"127.0.0.1", silent.port},
+                   probe_timeout: 2_000
+                 )
+               end)
+
+      assert tested.last_test_status == "ok"
+    end
+  end
+
+  describe "TLS mismatch" do
+    test "SSL against a STARTTLS port names the mismatch", %{server: server} do
+      acc = account!(local(587, %{"ssl" => true}))
+
+      assert {:ok, tested} =
+               no_leak(fn ->
+                 ExMailAccounts.test(acc.id,
+                   connect_to: {"127.0.0.1", server.port},
+                   probe_timeout: 3_000
+                 )
+               end)
+
+      assert tested.last_test_status == "failed"
+
+      assert tested.last_error ==
+               "port 587 expects STARTTLS; turn SSL off for this port (or use 465 with SSL)"
     end
   end
 
@@ -258,7 +389,8 @@ defmodule ExMailAccounts.SMTPTest do
         }
       }
 
-      opts = SMTP.adapter_options(acc, @secret)
+      {:ok, opts} = SMTP.adapter_options(acc, @secret)
+      refute Keyword.has_key?(opts, :trace_fun)
       assert opts[:relay] == "smtp.example.com"
       assert opts[:port] == 465
       assert opts[:ssl] == true
@@ -289,7 +421,8 @@ defmodule ExMailAccounts.SMTPTest do
         }
       }
 
-      opts = SMTP.adapter_options(acc, @secret)
+      {:ok, opts} = SMTP.adapter_options(acc, @secret)
+      refute Keyword.has_key?(opts, :trace_fun)
       assert opts[:ssl] == false
       assert opts[:tls] == :always
       assert opts[:tls_options][:verify] == :verify_peer
@@ -300,8 +433,25 @@ defmodule ExMailAccounts.SMTPTest do
 
     test "tls defaults to always when unset" do
       acc = %Account{settings: %{"host" => "h", "port" => 587, "username" => "u"}}
-      assert SMTP.adapter_options(acc, "x")[:tls] == :always
-      assert SMTP.adapter_options(acc, "x")[:ssl] == false
+      assert elem(SMTP.adapter_options(acc, "x"), 1)[:tls] == :always
+      assert elem(SMTP.adapter_options(acc, "x"), 1)[:ssl] == false
+    end
+
+    test "no plain-text AUTH to a remote host: tls never/if_available become always" do
+      for tls <- ["never", "if_available"], host <- ["smtp.example.com", "10.0.0.5", "::2"] do
+        acc = %Account{settings: %{"host" => host, "port" => 25, "tls" => tls, "username" => "u"}}
+        assert {:ok, opts} = SMTP.adapter_options(acc, "x")
+        assert opts[:tls] == :always, "#{host} #{tls}"
+      end
+    end
+
+    test "loopback keeps the stored tls" do
+      for tls <- ["never", "if_available"],
+          host <- ["127.0.0.1", "127.1.2.3", "::1", "localhost", "LOCALHOST"] do
+        acc = %Account{settings: %{"host" => host, "port" => 25, "tls" => tls, "username" => "u"}}
+        assert {:ok, opts} = SMTP.adapter_options(acc, "x")
+        assert opts[:tls] == String.to_atom(tls), "#{host} #{tls}"
+      end
     end
   end
 
@@ -334,6 +484,15 @@ defmodule ExMailAccounts.SMTPTest do
                "unexpected server response"
 
       assert Redact.reason(:no_more_hosts) == "host not found"
+
+      assert Redact.reason(
+               {:retries_exceeded,
+                {:network_failure, ~c"h", {:error, {:tls_alert, {:unexpected_message, ~c"x"}}}}}
+             ) == "TLS negotiation failed"
+
+      assert Redact.reason({:tls_alert, :x}, port: 25, ssl: true) =~ "port 25 expects STARTTLS"
+      assert Redact.reason({:tls_alert, :x}, port: 465, ssl: true) == "TLS negotiation failed"
+      assert Redact.reason({:tls_alert, :x}, port: 587, ssl: false) == "TLS negotiation failed"
       assert Redact.reason({:error, :nxdomain}) == "host not found"
     end
 

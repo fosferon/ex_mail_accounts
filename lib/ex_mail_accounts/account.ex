@@ -1,5 +1,18 @@
 defmodule ExMailAccounts.Account do
-  @moduledoc "Ecto schema for `mail_accounts`: non-secret SMTP settings plus a reference to the credential in ex_secrets."
+  @moduledoc """
+  Ecto schema for `mail_accounts`: non-secret SMTP settings plus a reference to the
+  credential in ex_secrets.
+
+  `settings` keys (strings): `"host"`, `"port"` (1..65535), `"ssl"` (boolean, implicit TLS),
+  `"tls"` (`"always" | "never" | "if_available"`, STARTTLS) and `"username"`.
+
+  `"tls"` is a request, not a guarantee: without SSL, a host that is not a loopback
+  address (`127.0.0.0/8`, `::1`, `localhost`) is always dialled with STARTTLS required,
+  so the password is never sent in plain text to a remote server. `"never"` and
+  `"if_available"` take effect only on loopback. Changing `"host"`, `"port"`,
+  `"username"` or `"ssl"` through `ExMailAccounts.update_account/3` clears the stored
+  password.
+  """
   use Ecto.Schema
   import Ecto.Changeset
 

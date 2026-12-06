@@ -11,6 +11,10 @@ defmodule ExMailAccounts.TestSMTPServer do
 
   @doc "Starts a server; returns `%{port, agent, name}`. Stop it with `stop/1` in on_exit."
   def start(opts) do
+    # The server side logs SASL exchanges (base64 credentials) at debug. Leak checks are
+    # about the client, so the server session module is held at :error.
+    :ok = :logger.set_module_level(:gen_smtp_server_session, :error)
+
     {:ok, agent} =
       Agent.start(fn ->
         %{

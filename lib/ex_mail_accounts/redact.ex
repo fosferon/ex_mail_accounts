@@ -14,6 +14,23 @@ defmodule ExMailAccounts.Redact do
     _ -> "delivery failed"
   end
 
+  @doc """
+  Like `reason/1`, with the configured `:port` and `:ssl` as context: a TLS failure with
+  SSL on a STARTTLS port (587, 25) names the mismatch. Interpolates only an integer port.
+  """
+  @spec reason(term, keyword) :: String.t()
+  def reason(term, context) do
+    case {reason(term), context[:port], context[:ssl]} do
+      {"TLS negotiation failed", port, true} when port in [587, 25] ->
+        "port #{port} expects STARTTLS; turn SSL off for this port (or use 465 with SSL)"
+
+      {text, _, _} ->
+        text
+    end
+  rescue
+    _ -> "delivery failed"
+  end
+
   # Wrappers: {:error, type, detail} from gen_smtp, {:error, x}, {type, detail} from Swoosh.
   defp classify({:error, type, detail}) when is_atom(type), do: classify({type, detail})
   defp classify({:error, inner}), do: classify(inner)
@@ -39,6 +56,7 @@ defmodule ExMailAccounts.Redact do
   defp classify({:bad_option, :no_credentials}), do: "username or password not set"
 
   defp classify(:no_more_hosts), do: "host not found"
+  defp classify({:tls_alert, _} = alert), do: network(alert)
   defp classify(atom) when is_atom(atom), do: network(atom)
   defp classify(_), do: "delivery failed"
 
@@ -47,6 +65,7 @@ defmodule ExMailAccounts.Redact do
   defp network(:timeout), do: "timeout"
   defp network(:etimedout), do: "timeout"
   defp network(:nxdomain), do: "host not found"
+  defp network({:tls_alert, _}), do: "TLS negotiation failed"
   defp network(:closed), do: "connection closed by server"
   defp network(:econnreset), do: "connection closed by server"
   defp network(:ehostunreach), do: "host unreachable"
