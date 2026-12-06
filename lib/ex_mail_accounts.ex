@@ -171,6 +171,102 @@ defmodule ExMailAccounts do
           {:real_capable | :sandbox_capable | :inoperable, atom | nil}
   defdelegate capability(account_or_id, opts \\ []), to: ExMailAccounts.Capability
 
+  @doc """
+  Sends `email` through an account: the one send path.
+
+  `scope` is handed to the resolver (`opts[:resolver]`, else `config :ex_mail_accounts,
+  resolver:`, default `ExMailAccounts.Resolver.Default`: `{owner_type, owner_id}` for that
+  owner's active default account, `%Account{}` or `{:account, id}` for that account).
+
+  Steps: resolve (none → `{:error, :no_account}`); force From to the account's address,
+  with the account's display name, else the caller's From display name (control
+  characters stripped, at most 128 characters), else no name; the caller's From address
+  is discarded and Reply-To kept; line breaks and tabs in the subject become one space;
+  capability (`:inoperable` → `{:error, cause}`); effective mode (the account's
+  `send_mode` capped by `max_mode`). Sandbox captures the message into `mail_deliveries`
+  and returns `{:ok, :captured}` without touching the network. Real fetches the password,
+  sends over SMTP (bounded) and returns `{:ok, :sent}` or `{:error, :delivery_failed}`.
+
+  A message must be a `%Swoosh.Email{}` with at least one valid recipient and a text or
+  HTML body, else `{:error, :invalid}`. Caller headers that would set From, Sender,
+  recipients, Subject or MIME structure are dropped.
+
+  Each call writes one `mail_deliveries` row when an account or an owner is known
+  (`captured`, `sent`, `failed` or `refused`). Sandbox rows keep the recipients'
+  addresses (no names), the Reply-To address, the subject and the bodies; real and refused
+  rows keep no addresses and no body. A failed row write is logged (without content) and
+  never changes the result.
+
+  Options: `:context` (text label stored on the row), `:max_mode`, `:resolver`, `:repo`,
+  `:prefix`, and the ex_secrets options. Telemetry: `[:ex_mail_accounts, :deliver]` span
+  with metadata `%{account_id, owner_type, mode, status}`. Never raises.
+  """
+  @spec deliver(Swoosh.Email.t(), term, keyword) ::
+          {:ok, :sent | :captured}
+          | {:error,
+             :no_account
+             | :inactive
+             | :no_credential
+             | :key_unavailable
+             | :decryption_failed
+             | :invalid
+             | :delivery_failed
+             | :provider_unsupported}
+  def deliver(email, scope, opts \\ []), do: ExMailAccounts.Deliver.deliver(email, scope, opts)
+
+  @doc """
+  An owner's delivery log, newest first. `limit:` default 50, at most 500. Returns `[]`
+  on bad input; never raises.
+  """
+  @spec list_deliveries(owner, keyword) :: [ExMailAccounts.Delivery.t()]
+  def list_deliveries(owner, opts \\ [])
+
+  def list_deliveries(owner, opts) when is_list(opts) do
+    with {:ok, repo, rp} <- config(opts),
+         {:ok, {type, id}} <- normalize_owner(owner) do
+      ExMailAccounts.Delivery
+      |> where([d], d.owner_type == ^type and d.owner_id == ^id)
+      |> order_by([d], desc: d.inserted_at, desc: d.id)
+      |> limit(^deliveries_limit(opts))
+      |> repo.all(rp)
+    else
+      _ -> []
+    end
+  rescue
+    _ -> []
+  catch
+    _, _ -> []
+  end
+
+  def list_deliveries(_, _), do: []
+
+  defp deliveries_limit(opts) do
+    case Keyword.get(opts, :limit) do
+      n when is_integer(n) and n > 500 -> 500
+      n when is_integer(n) and n > 0 -> n
+      _ -> 50
+    end
+  end
+
+  @doc false
+  # The owner's active default account, or {:error, :not_found}.
+  def default_account(owner, opts) when is_list(opts) do
+    with {:ok, repo, rp} <- config(opts),
+         {:ok, {type, id}} <- normalize_owner(owner) do
+      Account
+      |> where([a], a.owner_type == ^type and a.owner_id == ^id)
+      |> where([a], a.is_default == true and a.is_active == true)
+      |> limit(1)
+      |> repo.one(rp)
+      |> case do
+        nil -> {:error, :not_found}
+        account -> {:ok, account}
+      end
+    end
+  end
+
+  def default_account(_, _), do: {:error, :invalid}
+
   @doc "The boot ceiling (`:real | :sandbox`) from `opts[:max_mode]` or app env; default `:sandbox`."
   @spec max_mode(keyword) :: :real | :sandbox
   defdelegate max_mode(opts \\ []), to: ExMailAccounts.Mode
@@ -527,6 +623,9 @@ defmodule ExMailAccounts do
       else: :invalid
   end
 
+  @doc false
+  def repo_config(opts), do: config(opts)
+
   defp config(opts) do
     repo = Keyword.get(opts, :repo) || Application.get_env(:ex_mail_accounts, :repo)
     prefix = Keyword.get(opts, :prefix, Application.get_env(:ex_mail_accounts, :prefix))
@@ -549,7 +648,8 @@ defmodule ExMailAccounts do
   defp valid_prefix?(p),
     do: is_binary(p) and Regex.match?(~r/\A[A-Za-z_][A-Za-z0-9_]*\z/, p)
 
-  defp normalize_owner({type, id}) when is_binary(type) do
+  @doc false
+  def normalize_owner({type, id}) when is_binary(type) do
     with true <- Regex.match?(~r/\A[a-z][a-z0-9_]{0,63}\z/, type),
          {:ok, id} <- safe_to_string(id),
          true <- id != "" and Account.clean_text?(id) do
@@ -559,7 +659,7 @@ defmodule ExMailAccounts do
     end
   end
 
-  defp normalize_owner(_), do: {:error, :invalid}
+  def normalize_owner(_), do: {:error, :invalid}
 
   defp safe_to_string(id) when is_atom(id) and id not in [true, false], do: :error
 
