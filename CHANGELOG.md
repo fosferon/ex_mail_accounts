@@ -1,5 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
 
-- Scaffold, schemas, migration, account CRUD.
+First release.
+
+- Owner-scoped SMTP accounts (`mail_accounts`); the SMTP password is stored in `ex_secrets`.
+- `deliver/3`: one send path. From is forced to the account's address, Reply-To is kept,
+  caller headers are an allowlist, and addresses are ASCII only.
+- Sandbox mode, capped by a boot ceiling (`max_mode`); a per-call option can only lower it.
+- `capability/2`: `:real_capable`, `:sandbox_capable` or `:inoperable`, with a cause. Only an
+  inactive account is inoperable.
+- `test/2`: a bounded SMTP session check, recorded on the account.
+- `mail_deliveries` log and `list_deliveries/2`; sandbox rows keep the content, real rows do not.
+- Pluggable resolver. Telemetry span `[:ex_mail_accounts, :deliver]`.
+- TLS forced for every non-loopback host. A change of host deletes the stored password.
+- The delivery row is written through the caller's dynamic repo.
