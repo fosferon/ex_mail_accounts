@@ -56,15 +56,16 @@ defmodule ExMailAccounts.Capability do
   defp key_state(%Account{credential_ref: nil}, _), do: :none
 
   defp key_state(%Account{credential_ref: ref, id: id}, opts) do
-    case ExSecrets.describe(ref, opts) do
+    case ExSecrets.describe(ref, ExMailAccounts.secrets_opts(opts)) do
       {:ok, %{owner_type: "mail_account", owner_id: ^id} = meta} ->
-        if meta.key_available == true and ExSecrets.key_status(opts) == :ok,
-          do: :ok,
-          else: :unavailable
+        if meta.key_available == true and
+             ExSecrets.key_status(ExMailAccounts.secrets_opts(opts)) == :ok,
+           do: :ok,
+           else: :unavailable
 
       _ ->
         # unowned, missing or undescribable ref: no usable credential
-        case ExSecrets.key_status(opts) do
+        case ExSecrets.key_status(ExMailAccounts.secrets_opts(opts)) do
           :ok -> :none
           _ -> :unavailable
         end

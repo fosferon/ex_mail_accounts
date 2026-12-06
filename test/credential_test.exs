@@ -159,4 +159,31 @@ defmodule ExMailAccounts.CredentialTest do
     assert {:ok, up} = result
     assert {:ok, "in-tx"} = revealed(up)
   end
+
+  describe "ExMailAccounts acts as :system towards ex_secrets" do
+    @user_actor [actor: {:user, 1}]
+
+    defp denied_rows do
+      TestRepo.query!("select count(*)::int from ex_secrets_audit where action = 'denied'").rows
+    end
+
+    test "a caller's :actor changes nothing and writes no denied audit row" do
+      acc =
+        create!(%{
+          send_mode: "real",
+          settings: %{"host" => "smtp.example.com", "port" => 587, "username" => "u"}
+        })
+
+      assert {:ok, set} = ExMailAccounts.set_password(acc.id, "s3cret", @user_actor)
+      assert is_binary(set.credential_ref)
+      assert {:ok, "s3cret"} = revealed(set, @user_actor)
+
+      assert ExMailAccounts.capability(set, @user_actor) == ExMailAccounts.capability(set)
+      assert {:real_capable, nil} = ExMailAccounts.capability(set.id, @user_actor)
+
+      assert {:ok, _} = ExMailAccounts.delete_account(acc.id, @user_actor)
+      assert {:error, :not_found} = ExSecrets.describe(set.credential_ref, repo: TestRepo)
+      assert denied_rows() == [[0]]
+    end
+  end
 end

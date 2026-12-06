@@ -224,9 +224,10 @@ defmodule ExMailAccounts do
   it holds that transaction (and its connection) open for up to 30 s.
 
   Options: `:context` (text label stored on the row), `:max_mode` (can only lower the app
-  env ceiling, see `max_mode/1`), `:resolver`, `:repo`,
-  `:prefix`, and the ex_secrets options. Telemetry: `[:ex_mail_accounts, :deliver]` span
-  with metadata `%{account_id, owner_type, mode, status}`. Never raises.
+  env ceiling, see `max_mode/1`), `:resolver`, `:repo`, `:prefix`, and the ex_secrets
+  storage options (`:key_provider`, `:policy`, `:audit_sink`, `:store`). Telemetry:
+  `[:ex_mail_accounts, :deliver]` span with metadata `%{account_id, owner_type, mode,
+  status}`. Never raises.
   """
   @spec deliver(Swoosh.Email.t(), term, keyword) ::
           {:ok, :sent | :captured}
@@ -434,7 +435,7 @@ defmodule ExMailAccounts do
   def fetch_password(%Account{credential_ref: ref, id: id}, opts)
       when is_binary(ref) and is_list(opts) do
     with {:ok, ^ref} <- owned_ref(id, ref, opts),
-         {:ok, value} <- ExSecrets.fetch(ref, opts),
+         {:ok, value} <- ExSecrets.fetch(ref, secrets_opts(opts)),
          pw when is_binary(pw) <- ExSecrets.Value.reveal(value) do
       {:ok, pw}
     else
@@ -447,6 +448,20 @@ defmodule ExMailAccounts do
 
   def fetch_password(_, _), do: {:error, :no_credential}
 
+  # The ex_secrets options this library forwards: storage and key settings only, always
+  # as `:system`. The caller's `:actor` (and every other option) stays here: the host
+  # authorises who may manage accounts; ex_secrets sees the library acting for itself.
+  @secrets_keys [:repo, :prefix, :key_provider, :policy, :audit_sink, :store]
+
+  @doc false
+  @spec secrets_opts(term) :: keyword
+  def secrets_opts(opts) when is_list(opts) do
+    kept = for {k, v} <- opts, k in @secrets_keys, do: {k, v}
+    [{:actor, :system} | kept]
+  end
+
+  def secrets_opts(_), do: [actor: :system]
+
   defp valid_password(pw) when is_binary(pw) do
     if byte_size(pw) in 1..1024 and Account.clean_text?(pw), do: :ok, else: {:error, :invalid}
   end
@@ -456,10 +471,16 @@ defmodule ExMailAccounts do
   defp upsert_secret(%Account{id: id} = account, password, opts) do
     case find_secret(account, opts) do
       {:ok, ref} ->
-        ExSecrets.update(ref, password, opts) |> secret_result()
+        ExSecrets.update(ref, password, secrets_opts(opts)) |> secret_result()
 
       :none ->
-        ExSecrets.put({@secret_owner_type, id}, @secret_name, @secret_type, password, opts)
+        ExSecrets.put(
+          {@secret_owner_type, id},
+          @secret_name,
+          @secret_type,
+          password,
+          secrets_opts(opts)
+        )
         |> secret_result()
 
       {:error, reason} ->
@@ -470,7 +491,7 @@ defmodule ExMailAccounts do
   defp delete_secret(account, opts) do
     case find_secret(account, opts) do
       {:ok, ref} ->
-        case ExSecrets.delete(ref, opts) do
+        case ExSecrets.delete(ref, secrets_opts(opts)) do
           :ok -> :ok
           {:error, :not_found} -> :ok
           {:error, reason} -> {:error, map_secret_error(reason, :write)}
@@ -495,7 +516,11 @@ defmodule ExMailAccounts do
   end
 
   defp lookup_secret(id, opts) do
-    case ExSecrets.lookup({@secret_owner_type, id}, @secret_name, opts) do
+    case ExSecrets.lookup(
+           {@secret_owner_type, id},
+           @secret_name,
+           secrets_opts(opts)
+         ) do
       {:ok, found} -> {:ok, found}
       {:error, :not_found} -> :none
       {:error, reason} -> {:error, map_secret_error(reason, :write)}
@@ -504,7 +529,7 @@ defmodule ExMailAccounts do
   end
 
   defp owned_ref(id, ref, opts) do
-    case ExSecrets.describe(ref, opts) do
+    case ExSecrets.describe(ref, secrets_opts(opts)) do
       {:ok, %{owner_type: @secret_owner_type, owner_id: ^id}} -> {:ok, ref}
       {:ok, _other_owner} -> :none
       {:error, :not_found} -> :none
@@ -570,9 +595,9 @@ defmodule ExMailAccounts do
   defp delete_credential(%Account{credential_ref: nil}, _opts), do: :ok
 
   defp delete_credential(%Account{credential_ref: ref, id: id}, opts) do
-    case ExSecrets.describe(ref, opts) do
+    case ExSecrets.describe(ref, secrets_opts(opts)) do
       {:ok, %{owner_type: "mail_account", owner_id: ^id}} ->
-        case ExSecrets.delete(ref, opts) do
+        case ExSecrets.delete(ref, secrets_opts(opts)) do
           :ok -> :ok
           {:error, :not_found} -> :ok
           {:error, reason} when is_atom(reason) -> {:error, reason}
