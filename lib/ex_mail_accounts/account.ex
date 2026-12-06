@@ -32,26 +32,38 @@ defmodule ExMailAccounts.Account do
     :display_name,
     :provider,
     :settings,
-    :credential_ref,
     :send_mode,
     :is_default,
     :is_active
   ]
   @text [:name, :email_address, :display_name, :owner_type, :owner_id]
-  @email ~r/\A[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+\z/
+  @email ~r/\A[A-Za-z0-9!#$%&'*+\/=?^_`{|}~.-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\z/
+  @control ~r/[\x00-\x1f\x7f\x{85}\x{2028}\x{2029}]/u
   @settings_keys ~w(host port ssl tls username)
   @tls ~w(always never if_available)
 
   @doc "Changeset for the caller-editable fields. Owner is set by the context, not cast."
   def changeset(%__MODULE__{} = account, attrs) do
     account
-    |> cast(attrs, @cast)
-    |> validate_required([:email_address, :name])
+    |> cast(attrs, @cast, empty_values: [])
+    |> validate_required([
+      :email_address,
+      :name,
+      :provider,
+      :settings,
+      :send_mode,
+      :is_default,
+      :is_active
+    ])
     |> validate_format(:email_address, @email)
+    |> validate_length(:email_address, max: 254, count: :bytes)
+    |> validate_length(:display_name, max: 128)
+    |> validate_length(:name, min: 1, max: 128)
     |> validate_inclusion(:provider, ~w(smtp graph))
     |> validate_inclusion(:send_mode, ~w(sandbox real))
     |> validate_text(@text)
-    |> validate_no_newlines([:email_address, :display_name, :name])
+    |> validate_no_newlines([:email_address, :name])
+    |> validate_no_control([:display_name])
     |> update_change(:settings, &stringify_keys/1)
     |> validate_settings()
     |> validate_owner()
@@ -105,6 +117,21 @@ defmodule ExMailAccounts.Account do
     end)
   end
 
+  defp validate_no_control(changeset, fields) do
+    Enum.reduce(fields, changeset, fn field, cs ->
+      validate_change(cs, field, fn _, v ->
+        if is_binary(v) and String.valid?(v) and String.match?(v, @control),
+          do: [{field, "must not contain control characters"}],
+          else: []
+      end)
+    end)
+  end
+
+  @doc "Internal: sets or clears the credential reference (not part of the public cast)."
+  def credential_changeset(%__MODULE__{} = account, ref) when is_binary(ref) or is_nil(ref) do
+    change(account, credential_ref: ref)
+  end
+
   defp stringify_keys(map) when is_map(map) do
     Map.new(map, fn
       {k, v} when is_atom(k) -> {Atom.to_string(k), v}
@@ -123,10 +150,13 @@ defmodule ExMailAccounts.Account do
   end
 
   defp valid_setting?({"host", v}),
-    do: clean_text?(v) and is_binary(v) and v != "" and not String.match?(v, ~r/[\r\n\s]/)
+    do:
+      is_binary(v) and clean_text?(v) and v != "" and byte_size(v) <= 255 and
+        not String.match?(v, ~r/[\r\n\s]/)
 
   defp valid_setting?({"username", v}),
-    do: is_binary(v) and clean_text?(v) and not String.match?(v, ~r/[\r\n]/)
+    do:
+      is_binary(v) and clean_text?(v) and byte_size(v) <= 254 and not String.match?(v, ~r/[\r\n]/)
 
   defp valid_setting?({"port", v}), do: is_integer(v) and v in 1..65_535
   defp valid_setting?({"ssl", v}), do: is_boolean(v)

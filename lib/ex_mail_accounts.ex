@@ -78,19 +78,44 @@ defmodule ExMailAccounts do
 
   def delete_account(id, opts) do
     with {:ok, repo, rp} <- config(opts) do
-      result =
-        repo.transaction(fn ->
-          with {:ok, account} <- fetch(repo, rp, id),
-               :ok <- delete_credential(account, opts),
-               {:ok, deleted} <- delete_row(repo, rp, account) do
-            deleted
-          else
-            {:error, reason} -> repo.rollback(reason)
-          end
-        end)
+      atomic(repo, fn ->
+        with {:ok, account} <- fetch(repo, rp, id),
+             :ok <- delete_credential(account, opts) do
+          delete_row(repo, rp, account)
+        end
+      end)
+    end
+  end
 
-      case result do
-        {:ok, account} -> {:ok, account}
+  # Runs `fun` (returning {:ok, _} | {:error, atom}) atomically without ever aborting a
+  # caller's transaction: a savepoint inside one, a transaction of its own outside.
+  defp atomic(repo, fun) do
+    if repo.in_transaction?() do
+      repo.query!("SAVEPOINT ex_mail_accounts_atomic")
+
+      try do
+        case fun.() do
+          {:ok, _} = ok ->
+            repo.query!("RELEASE SAVEPOINT ex_mail_accounts_atomic")
+            ok
+
+          error ->
+            repo.query!("ROLLBACK TO SAVEPOINT ex_mail_accounts_atomic")
+            error
+        end
+      rescue
+        e ->
+          _ = repo.query("ROLLBACK TO SAVEPOINT ex_mail_accounts_atomic")
+          reraise e, __STACKTRACE__
+      end
+    else
+      case repo.transaction(fn ->
+             case fun.() do
+               {:ok, v} -> v
+               {:error, reason} -> repo.rollback(reason)
+             end
+           end) do
+        {:ok, v} -> {:ok, v}
         {:error, reason} when is_atom(reason) -> {:error, reason}
         _ -> {:error, :invalid}
       end
@@ -99,12 +124,27 @@ defmodule ExMailAccounts do
 
   defp delete_credential(%Account{credential_ref: nil}, _opts), do: :ok
 
-  defp delete_credential(%Account{credential_ref: ref}, opts) do
-    case ExSecrets.delete(ref, opts) do
-      :ok -> :ok
-      {:error, :not_found} -> :ok
-      {:error, reason} when is_atom(reason) -> {:error, reason}
-      _ -> {:error, :invalid}
+  defp delete_credential(%Account{credential_ref: ref, id: id}, opts) do
+    case ExSecrets.describe(ref, opts) do
+      {:ok, %{owner_type: "mail_account", owner_id: ^id}} ->
+        case ExSecrets.delete(ref, opts) do
+          :ok -> :ok
+          {:error, :not_found} -> :ok
+          {:error, reason} when is_atom(reason) -> {:error, reason}
+          _ -> {:error, :invalid}
+        end
+
+      {:ok, _other_owner} ->
+        :ok
+
+      {:error, :not_found} ->
+        :ok
+
+      {:error, reason} when is_atom(reason) ->
+        {:error, reason}
+
+      _ ->
+        {:error, :invalid}
     end
   end
 
@@ -173,12 +213,17 @@ defmodule ExMailAccounts do
     prefix = Keyword.get(opts, :prefix, Application.get_env(:ex_mail_accounts, :prefix))
 
     cond do
-      not is_atom(repo) or is_nil(repo) -> {:error, :invalid}
+      not ecto_repo?(repo) -> {:error, :invalid}
       not valid_prefix?(prefix) -> {:error, :invalid}
       is_nil(prefix) -> {:ok, repo, []}
       true -> {:ok, repo, [prefix: prefix]}
     end
   end
+
+  defp ecto_repo?(repo) when is_atom(repo) and not is_nil(repo),
+    do: Code.ensure_loaded?(repo) and function_exported?(repo, :__adapter__, 0)
+
+  defp ecto_repo?(_), do: false
 
   defp valid_prefix?(nil), do: true
 
@@ -197,6 +242,8 @@ defmodule ExMailAccounts do
 
   defp normalize_owner(_), do: {:error, :invalid}
 
+  defp safe_to_string(id) when is_atom(id) and id not in [true, false], do: :error
+
   defp safe_to_string(id) do
     {:ok, to_string(id)}
   rescue
@@ -204,9 +251,23 @@ defmodule ExMailAccounts do
   end
 
   defp normalize_attrs(attrs) when is_list(attrs) do
-    if Keyword.keyword?(attrs), do: {:ok, Map.new(attrs)}, else: {:error, :invalid}
+    if Enum.all?(attrs, &match?({_, _}, &1)),
+      do: normalize_attrs(Map.new(attrs)),
+      else: {:error, :invalid}
   end
 
-  defp normalize_attrs(attrs) when is_map(attrs) and not is_struct(attrs), do: {:ok, attrs}
+  defp normalize_attrs(attrs) when is_map(attrs) and not is_struct(attrs) do
+    Enum.reduce_while(attrs, {:ok, %{}}, fn
+      {k, v}, {:ok, acc} when is_atom(k) and not is_nil(k) ->
+        {:cont, {:ok, Map.put(acc, Atom.to_string(k), v)}}
+
+      {k, v}, {:ok, acc} when is_binary(k) ->
+        {:cont, {:ok, Map.put(acc, k, v)}}
+
+      _, _ ->
+        {:halt, {:error, :invalid}}
+    end)
+  end
+
   defp normalize_attrs(_), do: {:error, :invalid}
 end

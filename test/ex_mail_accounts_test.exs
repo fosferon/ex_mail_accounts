@@ -173,22 +173,161 @@ defmodule ExMailAccountsTest do
   end
 
   describe "delete_account and credentials" do
-    test "removes the ex_secrets credential when credential_ref is set" do
+    defp set_ref!(acc, ref) do
+      acc |> Account.credential_changeset(ref) |> TestRepo.update!()
+    end
+
+    defp put_cred!(owner) do
+      {:ok, sid} = ExSecrets.put(owner, "smtp_password", "smtp.password", "s3", repo: TestRepo)
+      sid
+    end
+
+    test "removes the ex_secrets credential owned by the account" do
       acc = create!()
-
-      {:ok, sid} =
-        ExSecrets.put({"mail_account", acc.id}, "smtp_password", "smtp.password", "s3",
-          repo: TestRepo
-        )
-
-      {:ok, acc} = ExMailAccounts.update_account(acc.id, %{credential_ref: sid})
+      sid = put_cred!({"mail_account", acc.id})
+      set_ref!(acc, sid)
       assert {:ok, _} = ExMailAccounts.delete_account(acc.id)
       assert {:error, :not_found} = ExSecrets.describe(sid, repo: TestRepo)
     end
 
-    test "a dangling credential_ref is ignored" do
-      acc = create!(%{credential_ref: Ecto.UUID.generate()})
+    test "never deletes a secret owned by someone else" do
+      acc = create!()
+      sid = put_cred!({"site", "1"})
+      set_ref!(acc, sid)
       assert {:ok, _} = ExMailAccounts.delete_account(acc.id)
+      assert {:ok, _} = ExSecrets.describe(sid, repo: TestRepo)
+    end
+
+    test "credential_ref is not castable publicly" do
+      ref = Ecto.UUID.generate()
+      acc = create!(%{credential_ref: ref})
+      assert acc.credential_ref == nil
+      assert {:ok, up} = ExMailAccounts.update_account(acc.id, %{credential_ref: ref})
+      assert up.credential_ref == nil
+    end
+
+    test "a dangling credential_ref is ignored" do
+      acc = set_ref!(create!(), Ecto.UUID.generate())
+      assert {:ok, _} = ExMailAccounts.delete_account(acc.id)
+    end
+
+    test "delete inside a caller's transaction does not abort it" do
+      result =
+        TestRepo.transaction(fn ->
+          assert {:error, :not_found} = ExMailAccounts.delete_account(Ecto.UUID.generate())
+          assert {:error, :not_found} = ExMailAccounts.delete_account("junk")
+          assert %{rows: [[1]]} = TestRepo.query!("select 1")
+          :done
+        end)
+
+      assert {:ok, :done} = result
+    end
+  end
+
+  describe "total input handling" do
+    test "nil or blank for non-null fields is :invalid on create and update" do
+      acc = create!()
+
+      for k <- [:provider, :settings, :send_mode, :is_default, :is_active, :name],
+          v <- [nil, ""] do
+        assert {:error, :invalid} =
+                 ExMailAccounts.create_account(@owner, Map.put(@attrs, k, v)),
+               inspect({k, v})
+
+        assert {:error, :invalid} = ExMailAccounts.update_account(acc.id, %{k => v}),
+               inspect({:update, k, v})
+      end
+    end
+
+    test "mixed atom and string keys are normalised; odd keys are :invalid" do
+      assert {:ok, %Account{email_address: "m@x.co", name: "mix"}} =
+               ExMailAccounts.create_account(@owner, %{
+                 "email_address" => "m@x.co",
+                 name: "mix"
+               })
+
+      assert {:error, :invalid} = ExMailAccounts.create_account(@owner, %{1 => 2})
+      assert {:error, :invalid} = ExMailAccounts.create_account(@owner, %{{:a} => 2})
+      assert {:error, :invalid} = ExMailAccounts.create_account(@owner, [{1, 2}])
+      assert {:error, :invalid} = ExMailAccounts.update_account(Ecto.UUID.generate(), %{1 => 2})
+    end
+
+    test "email, display_name, name, host and username rules" do
+      for e <- [
+            "x,evil@y.co",
+            "a\"b@y.co",
+            "a\x01@y.co",
+            "a@b",
+            String.duplicate("a", 250) <> "@b.co"
+          ] do
+        assert {:error, :invalid} =
+                 ExMailAccounts.create_account(@owner, Map.put(@attrs, :email_address, e)),
+               inspect(e)
+      end
+
+      assert {:ok, _} =
+               ExMailAccounts.create_account(
+                 @owner,
+                 Map.merge(@attrs, %{name: "ok1", email_address: "a.b+c_d@sub.example.co"})
+               )
+
+      for d <- [
+            "a\x01b",
+            "a\x7fb",
+            "a\u0085b",
+            "a\u2028b",
+            "a\u2029b",
+            "a\tb",
+            String.duplicate("é", 129)
+          ] do
+        assert {:error, :invalid} =
+                 ExMailAccounts.create_account(@owner, Map.put(@attrs, :display_name, d)),
+               inspect(d)
+      end
+
+      assert {:error, :invalid} =
+               ExMailAccounts.create_account(
+                 @owner,
+                 Map.put(@attrs, :name, String.duplicate("n", 129))
+               )
+
+      assert {:error, :invalid} =
+               ExMailAccounts.create_account(
+                 @owner,
+                 Map.put(@attrs, :settings, %{"host" => String.duplicate("h", 256)})
+               )
+
+      assert {:error, :invalid} =
+               ExMailAccounts.create_account(
+                 @owner,
+                 Map.put(@attrs, :settings, %{"username" => String.duplicate("u", 255)})
+               )
+    end
+
+    test "repo must be a loaded Ecto repo" do
+      assert {:error, :invalid} = ExMailAccounts.get_account(Ecto.UUID.generate(), repo: String)
+
+      assert {:error, :invalid} =
+               ExMailAccounts.get_account(Ecto.UUID.generate(), repo: NoSuchMod)
+
+      assert {:error, :invalid} = ExMailAccounts.get_account(Ecto.UUID.generate(), repo: "x")
+    end
+
+    test "owner id nil or odd atoms rejected" do
+      assert {:error, :invalid} = ExMailAccounts.create_account({"site", nil}, @attrs)
+      assert {:error, :invalid} = ExMailAccounts.create_account({"site", :foo}, @attrs)
+
+      assert {:ok, %Account{owner_id: "true"}} =
+               ExMailAccounts.create_account({"site", true}, @attrs)
+    end
+
+    test "check constraints exist at the database level" do
+      assert_raise Postgrex.Error, ~r/mail_accounts_send_mode_check/, fn ->
+        TestRepo.query!(
+          "insert into mail_accounts (id, owner_type, owner_id, name, email_address, send_mode, inserted_at, updated_at) " <>
+            "values (gen_random_uuid(), 'site', '1', 'n', 'a@b.co', 'x', now(), now())"
+        )
+      end
     end
   end
 end

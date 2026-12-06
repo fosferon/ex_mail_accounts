@@ -22,3 +22,10 @@ defmodule ExMailAccounts.TestMigrationAgain do
   def up, do: ExMailAccounts.Migration.up()
   def down, do: :ok
 end
+
+defmodule ExMailAccounts.TestMigrationPrefixed do
+  use Ecto.Migration
+
+  def up, do: ExMailAccounts.Migration.up(prefix: "mail_prefix_test")
+  def down, do: :ok
+end
