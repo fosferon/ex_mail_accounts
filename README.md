@@ -53,19 +53,26 @@ config :ex_mail_accounts,
   prefix: nil,
   max_mode: :sandbox,
   resolver: ExMailAccounts.Resolver.Default
+```
 
-# config/prod.exs, production only
-config :ex_mail_accounts, max_mode: :real
+Set the ceiling at runtime, from an environment variable, in `config/runtime.exs`:
+
+```elixir
+# config/runtime.exs
+config :ex_mail_accounts, max_mode: if(System.get_env("MAIL_MAX_MODE") == "real", do: :real, else: :sandbox)
 ```
 
 - `repo`: the Ecto repo. Required. A missing repo gives `{:error, :invalid}`.
 - `prefix`: a schema name, for a tenant schema. Default `nil`.
 - `max_mode`: the boot ceiling, `:sandbox` (default) or `:real`. An account sends for real
-  only when both its own `send_mode` and the ceiling are real.
+  only when both its own `send_mode` and the ceiling are real. Only the atom `:real` counts:
+  a string `"real"` in config stays sandbox.
 - `resolver`: the module that picks the account for a `deliver/3` scope. Default
   `ExMailAccounts.Resolver.Default`.
 
-Never set `max_mode: :real` outside production. On staging the ceiling stays `:sandbox`, so
+Never decide `max_mode` per `MIX_ENV`. A staging host builds a release with `MIX_ENV=prod`
+too, so anything in a compile-time config for prod reaches staging. Set `MAIL_MAX_MODE=real`
+only in the production host's environment; everywhere else the ceiling stays `:sandbox`, so
 even an account switched to `real` only captures messages.
 
 Every function takes `opts` last. `:repo`, `:prefix`, `:resolver` and `:max_mode` can be
@@ -311,6 +318,36 @@ fails within the probe timeout (15 seconds by default) and says so in `last_erro
 - In DNS for the sending domain, publish SPF with `include:zohomail.com` and the DKIM record
   Zoho gives you. Without them, receivers may mark the mail as spam.
 
+### Go-live gate
+
+Before you switch an account to `send_mode: "real"` on production, run `test/2` against the
+real Zoho host from the production server and confirm `last_test_status` is `"ok"`:
+
+```elixir
+{:ok, account} = ExMailAccounts.test(account.id)
+"ok" = account.last_test_status
+```
+
+This library's tests run against a local server. They do not exercise TLS certificate
+verification, SNI or Zoho's wildcard certificate; only a test from the production host,
+with its CA bundle and network, does.
+
+## Production checklist
+
+- `MAIL_MAX_MODE=real` is set on the production host only. Staging, CI and developer
+  machines leave it unset.
+- The host has a system CA bundle (`:public_key.cacerts_get/0` returns certificates).
+  Without one every real send and test fails with "no system CA certificates available".
+- The `:gen_smtp` logger runs at `:info` or above (its `mimemail` logs To, Cc and Subject at
+  debug level).
+- `config :ex_secrets, repo:` is the same repo as `config :ex_mail_accounts, repo:`, so the
+  password write and `credential_ref` are atomic.
+- The go-live gate above passed for each account before it was switched to real.
+- Treat `{:ok, :captured}` as not delivered in production: it means the message was only
+  recorded. Alert on it, or check `capability/2` before relying on mail going out.
+- Alert when `capability/2` returns `{:sandbox_capable, :key_unavailable}`: the ex_secrets key
+  cannot be read, and every message is being captured instead of sent.
+
 ## Known limits
 
 Read these before sending real mail.
@@ -329,6 +366,11 @@ Read these before sending real mail.
   up to 30 seconds.
 - The password write and `credential_ref` are atomic only when `ex_secrets` and
   `ex_mail_accounts` use the same repo.
+- Each real send fetches the password: it writes one ex_secrets `fetch` audit row and touches
+  the secret row. Inside a caller transaction that row stays locked until the transaction
+  ends, which includes the SMTP send.
+- There is no access-policy layer. This library calls ex_secrets as `:system` and ignores a
+  caller's `:actor`; the host's admin decides who may create, edit or delete accounts.
 - There is no Graph provider and no inbound mail.
 
 ## License

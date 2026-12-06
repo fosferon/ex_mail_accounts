@@ -11,7 +11,13 @@ First release.
 - `capability/2`: `:real_capable`, `:sandbox_capable` or `:inoperable`, with a cause. Only an
   inactive account is inoperable.
 - `test/2`: a bounded SMTP session check, recorded on the account.
-- `mail_deliveries` log and `list_deliveries/2`; sandbox rows keep the content, real rows do not.
+- `mail_deliveries` log and `list_deliveries/2` (`{:ok, list}`); sandbox rows keep the
+  content, real rows do not.
+- `update_account/3` merges `settings` (a `nil` key removes it); `set_default/2` moves an
+  owner's default atomically.
+- `max_mode` is meant to be set at runtime from `MAIL_MAX_MODE`; the SMTP transport itself
+  refuses to send unless the app ceiling is `:real`. Real sends never retry.
+- ex_secrets is always called as `:system`; a caller's `:actor` is not passed on.
 - Pluggable resolver. Telemetry span `[:ex_mail_accounts, :deliver]`.
 - TLS forced for every non-loopback host. A change of host deletes the stored password.
 - The delivery row is written through the caller's dynamic repo.

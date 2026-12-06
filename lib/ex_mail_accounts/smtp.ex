@@ -28,7 +28,7 @@ defmodule ExMailAccounts.SMTP do
 
   `ssl: true` is implicit TLS (typically 465): the peer-verification options go in both
   `tls_options` and `sockopts` (gen_smtp uses `sockopts` for the initial SSL connect), and
-  `tls` is `:never`. Without SSL, see the moduledoc for how `tls` is chosen. `retries: 0`:
+  `tls` is `:never`. Without SSL, see the module comment for how `tls` is chosen. `retries: 0`:
   the send bound caps the time, and a retry after DATA could deliver the message twice.
   Never raises.
   """

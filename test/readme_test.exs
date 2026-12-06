@@ -36,6 +36,54 @@ defmodule ExMailAccounts.ReadmeTest do
     end
   end
 
+  test "Configure: max_mode is set at runtime from MAIL_MAX_MODE, never per MIX_ENV" do
+    snippet =
+      ~s|config :ex_mail_accounts, max_mode: if(System.get_env("MAIL_MAX_MODE") == "real", do: :real, else: :sandbox)|
+
+    assert @readme =~ snippet
+    assert @readme =~ "config/runtime.exs"
+    refute @readme =~ "config/prod.exs"
+
+    [expr] =
+      Regex.run(~r/max_mode: (if\(System\.get_env.*?\))$/m, snippet, capture: :all_but_first)
+
+    old_env = System.get_env("MAIL_MAX_MODE")
+    old = Application.get_env(:ex_mail_accounts, :max_mode)
+
+    try do
+      for {value, expected} <- [
+            {"real", :real},
+            {"REAL", :sandbox},
+            {"sandbox", :sandbox},
+            {nil, :sandbox}
+          ] do
+        if value,
+          do: System.put_env("MAIL_MAX_MODE", value),
+          else: System.delete_env("MAIL_MAX_MODE")
+
+        assert {^expected, _} = Code.eval_string(expr)
+      end
+
+      # a string "real" in config is not :real: the ceiling stays sandbox
+      Application.put_env(:ex_mail_accounts, :max_mode, "real")
+      assert ExMailAccounts.max_mode([]) == :sandbox
+    after
+      if old_env,
+        do: System.put_env("MAIL_MAX_MODE", old_env),
+        else: System.delete_env("MAIL_MAX_MODE")
+
+      Application.put_env(:ex_mail_accounts, :max_mode, old)
+    end
+  end
+
+  test "Production checklist and go-live gate are documented" do
+    assert @readme =~ "## Production checklist"
+    assert @readme =~ ~s(last_test_status)
+    assert @readme =~ "MAIL_MAX_MODE=real"
+    assert @readme =~ "{:sandbox_capable, :key_unavailable}"
+    assert @readme =~ "{:ok, :captured}"
+  end
+
   test "Create the tables snippet" do
     defmodule Migration do
       use Ecto.Migration
