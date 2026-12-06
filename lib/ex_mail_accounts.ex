@@ -146,6 +146,33 @@ defmodule ExMailAccounts do
   defp host_key(host) when is_binary(host), do: host |> String.trim() |> String.downcase()
   defp host_key(_), do: nil
 
+  @doc """
+  Makes this account its owner's default: unsets the owner's current default and sets this
+  one in one atomic unit (a savepoint inside a caller's transaction, a transaction of its
+  own outside one).
+  """
+  @spec set_default(String.t(), keyword) :: {:ok, Account.t()} | {:error, reason}
+  def set_default(id, opts \\ [])
+  def set_default(_, opts) when not is_list(opts), do: {:error, :invalid}
+
+  def set_default(id, opts) do
+    with {:ok, repo, rp} <- config(opts) do
+      atomic(repo, fn ->
+        with {:ok, account} <- fetch(repo, rp, id) do
+          Account
+          |> where([a], a.owner_type == ^account.owner_type and a.owner_id == ^account.owner_id)
+          |> where([a], a.is_default == true and a.id != ^account.id)
+          |> repo.update_all([set: [is_default: false]], rp)
+
+          account
+          |> Ecto.Changeset.change(is_default: true)
+          |> Account.default_constraint()
+          |> write(:update, repo, rp)
+        end
+      end)
+    end
+  end
+
   @doc "Fetches one account by id."
   @spec get_account(String.t(), keyword) :: {:ok, Account.t()} | {:error, reason}
   def get_account(id, opts \\ [])

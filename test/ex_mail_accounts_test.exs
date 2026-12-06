@@ -91,6 +91,43 @@ defmodule ExMailAccountsTest do
     end
   end
 
+  describe "set_default/2" do
+    test "moves the owner's default to this account and leaves other owners alone" do
+      first = create!(%{is_default: true})
+      second = create!(%{name: "second"})
+      elsewhere = create!(%{is_default: true}, {"site", 99})
+
+      assert {:ok, %Account{id: id, is_default: true}} = ExMailAccounts.set_default(second.id)
+      assert id == second.id
+      assert {:ok, %Account{is_default: false}} = ExMailAccounts.get_account(first.id)
+      assert {:ok, %Account{is_default: true}} = ExMailAccounts.get_account(elsewhere.id)
+
+      # again, and with no current default
+      assert {:ok, %Account{is_default: true}} = ExMailAccounts.set_default(second.id)
+      third = create!(%{name: "third"}, {"site", 100})
+      assert {:ok, %Account{is_default: true}} = ExMailAccounts.set_default(third.id)
+    end
+
+    test "errors never raise and never abort a caller's transaction" do
+      first = create!(%{is_default: true})
+      second = create!(%{name: "second"})
+
+      assert {:ok, :done} =
+               TestRepo.transaction(fn ->
+                 assert {:error, :not_found} = ExMailAccounts.set_default(Ecto.UUID.generate())
+                 assert {:error, :not_found} = ExMailAccounts.set_default("junk")
+                 assert {:error, :invalid} = ExMailAccounts.set_default(second.id, :bad)
+                 assert {:error, :invalid} = ExMailAccounts.set_default(second.id, repo: Nope)
+                 assert {:ok, _} = ExMailAccounts.set_default(second.id)
+                 assert %{rows: [[1]]} = TestRepo.query!("select 1")
+                 :done
+               end)
+
+      assert {:ok, %Account{is_default: false}} = ExMailAccounts.get_account(first.id)
+      assert {:ok, %Account{is_default: true}} = ExMailAccounts.get_account(second.id)
+    end
+  end
+
   describe "validation" do
     test "settings secret key, unknown keys, bad port/tls/ssl" do
       for s <- [

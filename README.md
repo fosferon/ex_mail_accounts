@@ -129,7 +129,8 @@ An owner is `{owner_type, owner_id}`. `owner_type` matches `[a-z][a-z0-9_]{0,63}
 any term, stored as text.
 
 - The name is unique per owner. One account per owner can be the default; a second default
-  returns `{:error, :conflict}`.
+  returns `{:error, :conflict}`. `set_default(account_id)` moves the default: it unsets the
+  owner's current default and sets this one atomically.
 - `send_mode` is `"sandbox"` (default) or `"real"`. `provider` is `"smtp"`; `"graph"` is
   reserved and such an account only captures.
 - `settings` keys: `"host"`, `"port"`, `"ssl"` (implicit TLS), `"tls"`

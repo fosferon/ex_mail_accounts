@@ -92,7 +92,12 @@ defmodule ExMailAccounts.Account do
       name: :mail_accounts_owner_type_owner_id_name_index,
       message: "has already been taken"
     )
-    |> unique_constraint(:is_default,
+    |> default_constraint()
+  end
+
+  @doc false
+  def default_constraint(changeset) do
+    unique_constraint(changeset, :is_default,
       name: :mail_accounts_one_default_per_owner_index,
       message: "default already set"
     )
