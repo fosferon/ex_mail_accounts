@@ -208,8 +208,13 @@ defmodule ExMailAccounts do
   (`captured`, `sent`, `failed` or `refused`); a scope that resolves to neither, or bad
   `opts`/repo, writes none. Sandbox rows keep the recipients'
   addresses (no names), the Reply-To address, the subject and the bodies; real and refused
-  rows keep no addresses and no body. A failed row write is logged (without content) and
-  never changes the result.
+  rows keep no addresses and no body. The row is written from a separate process on its
+  own connection, outside any caller transaction, so it survives the caller's rollback. A
+  failed or slow (5 s) row write is logged (without content) and never changes the
+  result.
+
+  The SMTP send itself runs in the caller's process flow: called inside a transaction,
+  it holds that transaction (and its connection) open for up to 30 s.
 
   Options: `:context` (text label stored on the row), `:max_mode` (can only lower the app
   env ceiling, see `max_mode/1`), `:resolver`, `:repo`,

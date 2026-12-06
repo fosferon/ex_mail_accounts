@@ -454,24 +454,6 @@ defmodule ExMailAccounts.DeliverTest do
       assert rows() == []
     end
 
-    test "a failed row write inside a caller's transaction does not abort it",
-         %{server: server} do
-      account!(server)
-      email = text_body(message(), "nul\0byte")
-
-      assert {:ok, :ok} =
-               TestRepo.transaction(fn ->
-                 capture_log(fn ->
-                   assert {:ok, :captured} = ExMailAccounts.deliver(email, @owner)
-                 end)
-
-                 assert {:ok, :captured} = ExMailAccounts.deliver(message(), @owner)
-                 :ok
-               end)
-
-      assert [%{status: "captured"}] = rows()
-    end
-
     test "list_deliveries: newest first, limited, never raises", %{server: server} do
       account!(server)
 

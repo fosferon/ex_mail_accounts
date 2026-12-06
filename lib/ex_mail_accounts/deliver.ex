@@ -311,24 +311,29 @@ defmodule ExMailAccounts.Deliver do
     insert(ctx.repo, ctx.rp, row)
   end
 
-  # A failed log write never fails the send and never aborts a caller's transaction.
-  defp insert(repo, rp, row) do
-    if repo.in_transaction?() do
-      repo.query!("SAVEPOINT ex_mail_accounts_delivery")
+  # The row is written from a supervised task on its own connection, so it survives a
+  # caller's rollback and never touches the caller's transaction. Bounded; a failed or slow
+  # write is logged without content and never changes the result.
+  #
+  # Inside a caller's transaction the task forgets its `$callers`: under an Ecto SQL
+  # sandbox it would otherwise inherit (and queue behind) the caller's connection. Outside
+  # one it keeps them, so sandboxed host tests see the row. Without a sandbox `$callers`
+  # has no effect and the task always takes its own pool connection.
+  @log_timeout 5_000
 
-      try do
-        repo.insert!(row, rp)
-        repo.query!("RELEASE SAVEPOINT ex_mail_accounts_delivery")
-      rescue
-        _ ->
-          _ = repo.query("ROLLBACK TO SAVEPOINT ex_mail_accounts_delivery")
-          log_write_failed()
-      end
-    else
+  defp insert(repo, rp, row) do
+    detach = repo.in_transaction?()
+
+    write = fn ->
+      if detach, do: Process.delete(:"$callers")
       repo.insert!(row, rp)
+      :ok
     end
 
-    :ok
+    case SMTP.run_bounded(write, @log_timeout) do
+      {:ok, :ok} -> :ok
+      _ -> log_write_failed()
+    end
   rescue
     _ -> log_write_failed()
   catch
