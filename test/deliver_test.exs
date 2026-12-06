@@ -411,6 +411,26 @@ defmodule ExMailAccounts.DeliverTest do
       assert Enum.all?(rows(), &(&1.status == "refused"))
     end
 
+    test "addresses use the account email allowlist, in both modes", %{server: server} do
+      account!(server, %{send_mode: "real"})
+
+      bad = [
+        %{message() | to: [{"", "a,b@c.test"}]},
+        %{message() | cc: [{"", "a,b@c.test"}]},
+        %{message() | reply_to: {"", "a,b@c.test"}},
+        %{message() | to: [{"", "user@localhost"}]},
+        %{message() | to: [{"", "\"q\"@example.org"}]},
+        %{message() | to: [{"", String.duplicate("a", 250) <> "@b.co"}]}
+      ]
+
+      for opts <- [@real, [max_mode: :sandbox]], email <- bad do
+        assert {:error, :invalid} = ExMailAccounts.deliver(email, @owner, opts)
+      end
+
+      assert TestSMTPServer.messages(server) == []
+      assert Enum.all?(rows(), &(&1.status == "refused"))
+    end
+
     test "bad opts are :invalid without a row" do
       assert {:error, :invalid} = ExMailAccounts.deliver(message(), @owner, :bad)
       assert {:error, :invalid} = ExMailAccounts.deliver(message(), @owner, [:bad])

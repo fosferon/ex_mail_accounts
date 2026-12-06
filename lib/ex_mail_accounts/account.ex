@@ -75,8 +75,9 @@ defmodule ExMailAccounts.Account do
       :is_default,
       :is_active
     ])
-    |> validate_format(:email_address, @email)
-    |> validate_length(:email_address, max: 254, count: :bytes)
+    |> validate_change(:email_address, fn _, v ->
+      if valid_email?(v), do: [], else: [email_address: "has invalid format"]
+    end)
     |> validate_length(:display_name, max: 128)
     |> validate_length(:name, min: 1, max: 128)
     |> validate_inclusion(:provider, ~w(smtp graph))
@@ -96,6 +97,14 @@ defmodule ExMailAccounts.Account do
       message: "default already set"
     )
   end
+
+  @doc false
+  # The one address rule: account email_address, recipients and Reply-To.
+  @spec valid_email?(term) :: boolean
+  def valid_email?(v) when is_binary(v),
+    do: byte_size(v) <= 254 and Regex.match?(@email, v)
+
+  def valid_email?(_), do: false
 
   @doc "Sets the owner on a new account."
   def put_owner(%__MODULE__{} = account, {type, id}) do

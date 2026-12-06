@@ -197,7 +197,9 @@ defmodule ExMailAccounts do
   (bounded) and returns `{:ok, :sent}` or `{:error, :delivery_failed}`.
 
   A message must be a `%Swoosh.Email{}` with at least one valid recipient (to, cc or bcc;
-  each address at most 254 bytes, one `@`, no whitespace, `<`, `>` or control characters)
+  every recipient and Reply-To address must pass the same rule as an account's
+  `email_address`: ASCII `local@domain.tld` from an allowlist of characters, at most 254
+  bytes, so no commas, quotes, spaces or IDN domains)
   and a text or HTML body, else `{:error, :invalid}`. Caller headers are an allowlist:
   `X-*`, `List-*`, `In-Reply-To`, `References`, `Message-ID`, `Auto-Submitted` and
   `Precedence` (any case) with a plain token name and a text value, which is flattened

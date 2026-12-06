@@ -8,7 +8,6 @@ defmodule ExMailAccounts.Deliver do
 
   @name_max 128
   @context_max 255
-  @address ~r/\A[^\s<>@\p{Cc}\x{2028}\x{2029}]+@[^\s<>@\p{Cc}\x{2028}\x{2029}]+\z/u
   # Runs of line breaks and tabs (including the Unicode line separators) become one space.
   @fold ~r/[\r\n\t\x{85}\x{2028}\x{2029}]+/u
   @control ~r/[\p{Cc}\x{2028}\x{2029}]/u
@@ -228,10 +227,7 @@ defmodule ExMailAccounts.Deliver do
       else: :error
   end
 
-  defp address?(a) when is_binary(a),
-    do: String.valid?(a) and byte_size(a) <= 254 and Regex.match?(@address, a)
-
-  defp address?(_), do: false
+  defp address?(a), do: Account.valid_email?(a)
 
   defp subject(nil), do: {:ok, nil}
 
