@@ -41,11 +41,12 @@ defmodule ExMailAccounts do
   @doc """
   Updates an account's editable fields. The owner never changes.
 
-  Changing any of the server identity settings (`"host"`, `"port"`, `"username"`, `"ssl"`)
-  clears the stored password: the account's own ex_secrets secret is deleted,
-  `credential_ref`, `last_test_status` and `last_error` become nil, all in one atomic unit,
-  so a password is never sent to a server it was not entered for. Changing `"tls"` or any
-  other field keeps it.
+  Changing the `"host"` setting (compared trimmed and case-insensitively, including
+  removing it) clears the stored password: the account's own ex_secrets secret is
+  deleted, `credential_ref`, `last_test_status` and `last_error` become nil, all in one
+  atomic unit, so a password is never sent to a server it was not entered for. Changing
+  `"port"`, `"username"`, `"ssl"`, `"tls"` or any other field keeps it (STARTTLS is forced
+  for non-loopback hosts, so those changes stay on the same server).
   """
   @spec update_account(String.t(), map | keyword, keyword) ::
           {:ok, Account.t()} | {:error, reason}
@@ -59,7 +60,7 @@ defmodule ExMailAccounts do
         with {:ok, account} <- fetch(repo, rp, id) do
           changeset = Account.changeset(account, attrs)
 
-          if changeset.valid? and server_changed?(account, changeset) do
+          if changeset.valid? and host_changed?(account, changeset) do
             with :ok <- delete_secret(account, opts) do
               changeset
               |> Ecto.Changeset.change(
@@ -77,18 +78,21 @@ defmodule ExMailAccounts do
     end
   end
 
-  @server_keys ~w(host port username ssl)
-
-  defp server_changed?(account, changeset) do
+  # Only the host can send the credential to someone else's server: with STARTTLS forced
+  # for every non-loopback host, a port, username or ssl change stays on the same server.
+  defp host_changed?(account, changeset) do
     case Ecto.Changeset.fetch_change(changeset, :settings) do
       {:ok, new} when is_map(new) ->
         old = if is_map(account.settings), do: account.settings, else: %{}
-        Map.take(old, @server_keys) != Map.take(new, @server_keys)
+        host_key(old["host"]) != host_key(new["host"])
 
       _ ->
         false
     end
   end
+
+  defp host_key(host) when is_binary(host), do: host |> String.trim() |> String.downcase()
+  defp host_key(_), do: nil
 
   @doc "Fetches one account by id."
   @spec get_account(String.t(), keyword) :: {:ok, Account.t()} | {:error, reason}

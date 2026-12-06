@@ -9,9 +9,9 @@ defmodule ExMailAccounts.Account do
   `"tls"` is a request, not a guarantee: without SSL, a host that is not a loopback
   address (`127.0.0.0/8`, `::1`, `localhost`) is always dialled with STARTTLS required,
   so the password is never sent in plain text to a remote server. `"never"` and
-  `"if_available"` take effect only on loopback. Changing `"host"`, `"port"`,
-  `"username"` or `"ssl"` through `ExMailAccounts.update_account/3` clears the stored
-  password.
+  `"if_available"` take effect only on loopback. Changing `"host"` (trimmed,
+  case-insensitive) through `ExMailAccounts.update_account/3` clears the stored password;
+  other settings changes keep it.
   """
   use Ecto.Schema
   import Ecto.Changeset

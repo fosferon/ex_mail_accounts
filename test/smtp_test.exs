@@ -281,25 +281,50 @@ defmodule ExMailAccounts.SMTPTest do
   end
 
   describe "update_account/3 and the stored password" do
-    for {key, value} <- [
-          {"host", "smtp.other.example"},
-          {"port", 2626},
-          {"username", "someone-else"},
-          {"ssl", true}
-        ] do
-      test "changing #{key} clears the credential and the last test", %{server: server} do
+    test "changing host clears the credential and the last test", %{server: server} do
+      acc = account!(local(server.port))
+      {:ok, acc} = ExMailAccounts.test(acc.id)
+      assert acc.last_test_status == "ok"
+      ref = acc.credential_ref
+
+      settings = Map.put(acc.settings, "host", "smtp.other.example")
+      assert {:ok, up} = ExMailAccounts.update_account(acc.id, %{settings: settings})
+      assert up.credential_ref == nil
+      assert up.last_test_status == nil
+      assert up.last_error == nil
+      assert {:error, :not_found} = ExSecrets.describe(ref, repo: TestRepo)
+      assert {:error, :no_credential} = ExMailAccounts.fetch_password(up)
+    end
+
+    test "removing host clears the credential", %{server: server} do
+      acc = account!(local(server.port))
+      settings = Map.delete(acc.settings, "host")
+      assert {:ok, up} = ExMailAccounts.update_account(acc.id, %{settings: settings})
+      assert up.credential_ref == nil
+    end
+
+    test "a host differing only in case keeps the credential (whitespace is rejected by the changeset)" do
+      acc = account!(local(25, %{"host" => "smtp.example.com"}))
+      ref = acc.credential_ref
+
+      for host <- ["SMTP.Example.COM", "smtp.EXAMPLE.com"] do
+        settings = Map.put(acc.settings, "host", host)
+        assert {:ok, up} = ExMailAccounts.update_account(acc.id, %{settings: settings})
+        assert up.credential_ref == ref
+      end
+    end
+
+    for {key, value} <- [{"port", 2626}, {"username", "someone-else"}, {"ssl", true}] do
+      test "changing #{key} keeps the credential and the last test", %{server: server} do
         acc = account!(local(server.port))
         {:ok, acc} = ExMailAccounts.test(acc.id)
-        assert acc.last_test_status == "ok"
         ref = acc.credential_ref
 
         settings = Map.put(acc.settings, unquote(key), unquote(Macro.escape(value)))
         assert {:ok, up} = ExMailAccounts.update_account(acc.id, %{settings: settings})
-        assert up.credential_ref == nil
-        assert up.last_test_status == nil
-        assert up.last_error == nil
-        assert {:error, :not_found} = ExSecrets.describe(ref, repo: TestRepo)
-        assert {:error, :no_credential} = ExMailAccounts.fetch_password(up)
+        assert up.credential_ref == ref
+        assert up.last_test_status == "ok"
+        assert {:ok, @secret} = ExMailAccounts.fetch_password(up)
       end
     end
 
