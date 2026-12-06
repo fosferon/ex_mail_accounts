@@ -211,6 +211,41 @@ defmodule ExMailAccounts.DeliverTest do
       assert hdr(head(data), "X-Evil") == []
     end
 
+    test "caller headers: only the allowlist survives", %{server: server} do
+      account!(server, %{send_mode: "real"})
+
+      kept = [
+        {"X-Campaign", "c1"},
+        {"x-original-to", "kept-too"},
+        {"List-Unsubscribe", "<mailto:u@example.org>"},
+        {"List-Id", "news.example.org"},
+        {"In-Reply-To", "<a1@example.org>"},
+        {"References", "<a0@example.org> <a1@example.org>"},
+        {"Auto-Submitted", "auto-generated"},
+        {"Precedence", "bulk"}
+      ]
+
+      dropped = [
+        {"Resent-From", "resent@attacker.example"},
+        {"Content-ID", "<cid1@attacker.example>"},
+        {"Disposition-Notification-To", "dnt@attacker.example"},
+        {"Return-Path", "rp@attacker.example"},
+        {"Organization", "Evil Corp"},
+        {"Date", "Mon, 1 Jan 2001 00:00:00 +0000"}
+      ]
+
+      email = Enum.reduce(kept ++ dropped, message(), fn {k, v}, e -> header(e, k, v) end)
+      assert {:ok, :sent} = ExMailAccounts.deliver(email, @owner, @real)
+      [{_, _, data}] = TestSMTPServer.messages(server)
+      h = head(data)
+
+      for {k, v} <- kept, do: assert(hdr(h, k) == [v], k)
+      for {k, _} <- dropped, k != "Date", do: assert(hdr(h, k) == [], k)
+      refute data =~ "attacker.example"
+      refute data =~ "Evil Corp"
+      refute data =~ "2001"
+    end
+
     test "wrong password: delivery_failed, a failed row, and the password nowhere (Review Focus 3)",
          %{server: server} do
       account!(server, %{send_mode: "real"}, "Wrong-" <> @secret)

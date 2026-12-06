@@ -198,11 +198,12 @@ defmodule ExMailAccounts do
 
   A message must be a `%Swoosh.Email{}` with at least one valid recipient (to, cc or bcc;
   each address at most 254 bytes, one `@`, no whitespace, `<`, `>` or control characters)
-  and a text or HTML body, else `{:error, :invalid}`. Caller headers named From, Sender,
-  To, Cc, Bcc, Reply-To, Subject, Return-Path, MIME-Version, Content-Type or
-  Content-Transfer-Encoding (any case) are dropped, as are headers whose name is not a
-  plain token or whose value is not text; kept header values are flattened like the
-  subject. Any resolver error, raise or unexpected return is `{:error, :no_account}`.
+  and a text or HTML body, else `{:error, :invalid}`. Caller headers are an allowlist:
+  `X-*`, `List-*`, `In-Reply-To`, `References`, `Message-ID`, `Auto-Submitted` and
+  `Precedence` (any case) with a plain token name and a text value, which is flattened
+  like the subject; every other header (From, Sender, Resent-*, Return-Path, Content-*,
+  Date, Disposition-Notification-To, ...) is dropped. Any resolver error, raise or
+  unexpected return is `{:error, :no_account}`.
 
   Every call with a resolvable account or owner writes exactly one `mail_deliveries` row
   (`captured`, `sent`, `failed` or `refused`); a scope that resolves to neither, or bad

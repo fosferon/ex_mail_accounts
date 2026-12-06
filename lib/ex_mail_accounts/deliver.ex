@@ -13,8 +13,7 @@ defmodule ExMailAccounts.Deliver do
   @fold ~r/[\r\n\t\x{85}\x{2028}\x{2029}]+/u
   @control ~r/[\p{Cc}\x{2028}\x{2029}]/u
   @header_name ~r/\A[!-9;-~]{1,76}\z/
-  @reserved_headers ~w(from sender to cc bcc reply-to subject return-path mime-version
-                       content-type content-transfer-encoding)
+  @allowed_headers ~w(in-reply-to references message-id auto-submitted precedence)
 
   @spec deliver(term, term, term) :: {:ok, :sent | :captured} | {:error, atom}
   def deliver(email, scope, opts) do
@@ -245,18 +244,23 @@ defmodule ExMailAccounts.Deliver do
   defp body?(nil), do: true
   defp body?(b), do: is_binary(b)
 
-  # Caller headers survive only with a token name, a flat text value and a name the
-  # library does not own (From, Sender, recipients, Subject, MIME structure).
+  # Caller headers are an allowlist: X-*, List-*, In-Reply-To, References, Message-ID,
+  # Auto-Submitted and Precedence, with a token name and a text value (flattened).
+  # Everything else (From, Sender, Resent-*, Return-Path, Content-*, Date, ...) is dropped.
   defp headers(map) when is_map(map) do
     for {name, value} <- map,
         is_binary(name) and Regex.match?(@header_name, name),
-        String.downcase(name) not in @reserved_headers,
+        allowed_header?(String.downcase(name)),
         is_binary(value) and String.valid?(value),
         into: %{},
         do: {name, flatten(value)}
   end
 
   defp headers(_), do: %{}
+
+  defp allowed_header?("x-" <> _), do: true
+  defp allowed_header?("list-" <> _), do: true
+  defp allowed_header?(name), do: name in @allowed_headers
 
   @doc false
   def flatten(text) do
