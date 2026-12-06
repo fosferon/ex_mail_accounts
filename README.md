@@ -137,7 +137,8 @@ any term, stored as text.
 
 - The name is unique per owner. One account per owner can be the default; a second default
   returns `{:error, :conflict}`. `set_default(account_id)` moves the default: it unsets the
-  owner's current default and sets this one atomically.
+  owner's current default and sets this one atomically. An inactive account cannot
+  become the default (`{:error, :inactive}`; the current default stays).
 - `send_mode` is `"sandbox"` (default) or `"real"`. `provider` is `"smtp"`; `"graph"` is
   reserved and such an account only captures.
 - `settings` keys: `"host"`, `"port"`, `"ssl"` (implicit TLS), `"tls"`

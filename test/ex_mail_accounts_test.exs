@@ -108,6 +108,15 @@ defmodule ExMailAccountsTest do
       assert {:ok, %Account{is_default: true}} = ExMailAccounts.set_default(third.id)
     end
 
+    test "an inactive account cannot become the default; the current default stays" do
+      first = create!(%{is_default: true})
+      off = create!(%{name: "off", is_active: false})
+
+      assert {:error, :inactive} = ExMailAccounts.set_default(off.id)
+      assert {:ok, %Account{is_default: true}} = ExMailAccounts.get_account(first.id)
+      assert {:ok, %Account{is_default: false}} = ExMailAccounts.get_account(off.id)
+    end
+
     test "errors never raise and never abort a caller's transaction" do
       first = create!(%{is_default: true})
       second = create!(%{name: "second"})

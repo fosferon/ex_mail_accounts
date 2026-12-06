@@ -164,7 +164,7 @@ defmodule ExMailAccounts do
   @doc """
   Makes this account its owner's default: unsets the owner's current default and sets this
   one in one atomic unit (a savepoint inside a caller's transaction, a transaction of its
-  own outside one).
+  own outside one). An inactive account returns `{:error, :inactive}` and changes nothing.
   """
   @spec set_default(String.t(), keyword) :: {:ok, Account.t()} | {:error, reason}
   def set_default(id, opts \\ [])
@@ -173,7 +173,8 @@ defmodule ExMailAccounts do
   def set_default(id, opts) do
     with {:ok, repo, rp} <- config(opts) do
       atomic(repo, fn ->
-        with {:ok, account} <- fetch(repo, rp, id) do
+        with {:ok, account} <- fetch(repo, rp, id),
+             true <- account.is_active == true || {:error, :inactive} do
           Account
           |> where([a], a.owner_type == ^account.owner_type and a.owner_id == ^account.owner_id)
           |> where([a], a.is_default == true and a.id != ^account.id)
