@@ -50,7 +50,11 @@ defmodule ExMailAccounts.Account do
     :is_active
   ]
   @text [:name, :email_address, :display_name, :owner_type, :owner_id]
-  @email ~r/\A[A-Za-z0-9!#$%&'*+\/=?^_`{|}~.-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\z/
+  # Dot-atom local part (no leading, trailing or consecutive dots); domain labels of
+  # letters, digits and hyphens, no leading or trailing hyphen, at least one dot.
+  @atext "[A-Za-z0-9!#$%&'*+\\/=?^_`{|}~-]+"
+  @label "[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+  @email Regex.compile!("\\A#{@atext}(?:\\.#{@atext})*@#{@label}(?:\\.#{@label})+\\z")
   @control ~r/[\x00-\x1f\x7f\x{85}\x{2028}\x{2029}]/u
   @settings_keys ~w(host port ssl tls username)
   @tls ~w(always never if_available)
@@ -104,7 +108,8 @@ defmodule ExMailAccounts.Account do
   end
 
   @doc false
-  # The one address rule: account email_address, recipients and Reply-To.
+  # The one address rule: account email_address, recipients and Reply-To. ASCII only, at
+  # most 254 bytes.
   @spec valid_email?(term) :: boolean
   def valid_email?(v) when is_binary(v),
     do: byte_size(v) <= 254 and Regex.match?(@email, v)

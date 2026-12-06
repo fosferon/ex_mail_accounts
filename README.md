@@ -135,7 +135,10 @@ any term, stored as text.
   reserved and such an account only captures.
 - `settings` keys: `"host"`, `"port"`, `"ssl"` (implicit TLS), `"tls"`
   (`"always" | "never" | "if_available"`, STARTTLS) and `"username"`. Other keys are refused.
-- `email_address` is ASCII `local@domain.tld`. IDN domains are refused.
+- `email_address` is ASCII `local@domain.tld`, at most 254 bytes: a dot-atom local part (no
+  leading, trailing or doubled dots) and domain labels of letters, digits and hyphens (no
+  leading or trailing hyphen), with at least one dot. IDN domains are refused. Recipients and
+  Reply-To follow the same rule.
 - `delete_account/2` also deletes the stored password.
 
 `update_account/3` merges `settings` over the stored ones: a key you leave out keeps its

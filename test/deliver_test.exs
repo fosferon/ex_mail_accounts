@@ -441,7 +441,11 @@ defmodule ExMailAccounts.DeliverTest do
         %{message() | reply_to: {"", "a,b@c.test"}},
         %{message() | to: [{"", "user@localhost"}]},
         %{message() | to: [{"", "\"q\"@example.org"}]},
-        %{message() | to: [{"", String.duplicate("a", 250) <> "@b.co"}]}
+        %{message() | to: [{"", String.duplicate("a", 250) <> "@b.co"}]},
+        %{message() | to: [{"", "a..b@x.com"}]},
+        %{message() | cc: [{"", ".a@x.com"}]},
+        %{message() | bcc: [{"", "a@-x.com"}]},
+        %{message() | reply_to: {"", "a@x-.com"}}
       ]
 
       for opts <- [@real, [max_mode: :sandbox]], email <- bad do

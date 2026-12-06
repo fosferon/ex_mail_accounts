@@ -146,6 +146,44 @@ defmodule ExMailAccountsTest do
       end
     end
 
+    test "email rule: dot-atom local part, hyphen-safe domain labels, at least one dot" do
+      bad = [
+        "a..b@x.com",
+        ".a@x.com",
+        "a.@x.com",
+        "a@-x.com",
+        "a@x-.com",
+        "a@x.-y.com",
+        "a@x..com",
+        "a@.x.com",
+        "a@x.com.",
+        "a@localhost",
+        "a@x_y.com",
+        String.duplicate("a", 245) <> "@example.com"
+      ]
+
+      for addr <- bad do
+        refute Account.valid_email?(addr), addr
+
+        assert {:error, :invalid} =
+                 ExMailAccounts.create_account(@owner, %{@attrs | email_address: addr}),
+               addr
+      end
+
+      good = ["a.b@x.com", "a+tag@sub.x-y.example", "o'neil@x.co", "A_1@X1.COM"]
+
+      for {addr, i} <- Enum.with_index(good) do
+        assert Account.valid_email?(addr), addr
+
+        assert {:ok, _} =
+                 ExMailAccounts.create_account(@owner, %{
+                   @attrs
+                   | email_address: addr,
+                     name: "g#{i}"
+                 })
+      end
+    end
+
     test "CR/LF, bad email, NUL, invalid UTF-8 never raise" do
       for {k, v} <- [
             {:display_name, "Ida\r\nBcc: x@y.z"},
