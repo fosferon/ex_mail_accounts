@@ -251,7 +251,7 @@ defmodule ExMailAccounts do
   end
 
   defp normalize_attrs(attrs) when is_list(attrs) do
-    if Enum.all?(attrs, &match?({_, _}, &1)),
+    if proper_pairs?(attrs),
       do: normalize_attrs(Map.new(attrs)),
       else: {:error, :invalid}
   end
@@ -270,4 +270,8 @@ defmodule ExMailAccounts do
   end
 
   defp normalize_attrs(_), do: {:error, :invalid}
+
+  defp proper_pairs?([]), do: true
+  defp proper_pairs?([{_, _} | rest]), do: proper_pairs?(rest)
+  defp proper_pairs?(_), do: false
 end

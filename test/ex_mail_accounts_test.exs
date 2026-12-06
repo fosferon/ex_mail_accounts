@@ -172,6 +172,30 @@ defmodule ExMailAccountsTest do
     end
   end
 
+  describe "carry-overs" do
+    test "blank display_name is stored as nil" do
+      for d <- ["", "   ", " \t "] do
+        n = "n#{:erlang.unique_integer([:positive])}"
+        assert %Account{display_name: nil} = create!(%{name: n, display_name: d})
+      end
+
+      acc = create!(%{name: "keep"})
+
+      assert {:ok, %Account{display_name: nil}} =
+               ExMailAccounts.update_account(acc.id, %{display_name: " "})
+    end
+
+    test "improper or non-collection attrs are :invalid, never raise" do
+      acc = create!()
+      improper = [{:name, "x"} | :tail]
+
+      for bad <- [improper, "text", 5, nil, [1, 2], :atom] do
+        assert {:error, :invalid} = ExMailAccounts.create_account(@owner, bad)
+        assert {:error, :invalid} = ExMailAccounts.update_account(acc.id, bad)
+      end
+    end
+  end
+
   describe "delete_account and credentials" do
     defp set_ref!(acc, ref) do
       acc |> Account.credential_changeset(ref) |> TestRepo.update!()

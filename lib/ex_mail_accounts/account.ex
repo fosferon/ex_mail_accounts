@@ -46,6 +46,7 @@ defmodule ExMailAccounts.Account do
   def changeset(%__MODULE__{} = account, attrs) do
     account
     |> cast(attrs, @cast, empty_values: [])
+    |> update_change(:display_name, &blank_to_nil/1)
     |> validate_required([
       :email_address,
       :name,
@@ -131,6 +132,12 @@ defmodule ExMailAccounts.Account do
   def credential_changeset(%__MODULE__{} = account, ref) when is_binary(ref) or is_nil(ref) do
     change(account, credential_ref: ref)
   end
+
+  defp blank_to_nil(v) when is_binary(v) do
+    if String.valid?(v) and String.trim(v) == "", do: nil, else: v
+  end
+
+  defp blank_to_nil(v), do: v
 
   defp stringify_keys(map) when is_map(map) do
     Map.new(map, fn
