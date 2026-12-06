@@ -166,6 +166,13 @@ defmodule ExMailAccounts do
   @doc """
   What the account can do: `{:real_capable | :sandbox_capable | :inoperable, cause}`.
   Accepts an account or an id. Computed, never stored; no decrypt, no audit, no network.
+
+  An inactive account is `{:inoperable, :inactive}` (the only inoperable cause for an
+  account). Otherwise the first of these that applies makes it `{:sandbox_capable, cause}`:
+  `:provider_unsupported`, `:incomplete_settings`, `:no_credential`, `:key_unavailable`,
+  `:mode_sandbox`, `:ceiling_sandbox`, `:last_test_failed`. None applying is
+  `{:real_capable, nil}`. An unknown id is `{:inoperable, :not_found}`; bad input
+  `{:inoperable, :invalid}`. `deliver/3` sends for real only when this says real-capable.
   """
   @spec capability(Account.t() | String.t(), keyword) ::
           {:real_capable | :sandbox_capable | :inoperable, atom | nil}
@@ -182,17 +189,24 @@ defmodule ExMailAccounts do
   with the account's display name, else the caller's From display name (control
   characters stripped, at most 128 characters), else no name; the caller's From address
   is discarded and Reply-To kept; line breaks and tabs in the subject become one space;
-  capability (`:inoperable` → `{:error, cause}`); effective mode (the account's
-  `send_mode` capped by `max_mode`). Sandbox captures the message into `mail_deliveries`
-  and returns `{:ok, :captured}` without touching the network. Real fetches the password,
-  sends over SMTP (bounded) and returns `{:ok, :sent}` or `{:error, :delivery_failed}`.
+  then `capability/2` alone decides the mode. `:inoperable` (an inactive account) →
+  `{:error, :inactive}`. `:sandbox_capable` (whatever the cause: sandbox mode, the
+  ceiling, a failed last test, no password, an unavailable key, ...) captures the message
+  into `mail_deliveries` and returns `{:ok, :captured}`: no password is fetched, no key is
+  needed, no network is touched. `:real_capable` fetches the password, sends over SMTP
+  (bounded) and returns `{:ok, :sent}` or `{:error, :delivery_failed}`.
 
-  A message must be a `%Swoosh.Email{}` with at least one valid recipient and a text or
-  HTML body, else `{:error, :invalid}`. Caller headers that would set From, Sender,
-  recipients, Subject or MIME structure are dropped.
+  A message must be a `%Swoosh.Email{}` with at least one valid recipient (to, cc or bcc;
+  each address at most 254 bytes, one `@`, no whitespace, `<`, `>` or control characters)
+  and a text or HTML body, else `{:error, :invalid}`. Caller headers named From, Sender,
+  To, Cc, Bcc, Reply-To, Subject, Return-Path, MIME-Version, Content-Type or
+  Content-Transfer-Encoding (any case) are dropped, as are headers whose name is not a
+  plain token or whose value is not text; kept header values are flattened like the
+  subject. Any resolver error, raise or unexpected return is `{:error, :no_account}`.
 
-  Each call writes one `mail_deliveries` row when an account or an owner is known
-  (`captured`, `sent`, `failed` or `refused`). Sandbox rows keep the recipients'
+  Every call with a resolvable account or owner writes exactly one `mail_deliveries` row
+  (`captured`, `sent`, `failed` or `refused`); a scope that resolves to neither, or bad
+  `opts`/repo, writes none. Sandbox rows keep the recipients'
   addresses (no names), the Reply-To address, the subject and the bodies; real and refused
   rows keep no addresses and no body. A failed row write is logged (without content) and
   never changes the result.
@@ -210,8 +224,7 @@ defmodule ExMailAccounts do
              | :key_unavailable
              | :decryption_failed
              | :invalid
-             | :delivery_failed
-             | :provider_unsupported}
+             | :delivery_failed}
   def deliver(email, scope, opts \\ []), do: ExMailAccounts.Deliver.deliver(email, scope, opts)
 
   @doc """

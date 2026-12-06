@@ -4,7 +4,7 @@ defmodule ExMailAccounts.Deliver do
 
   require Logger
 
-  alias ExMailAccounts.{Account, Capability, Delivery, Mode, Resolver, SMTP}
+  alias ExMailAccounts.{Account, Capability, Delivery, Resolver, SMTP}
 
   @name_max 128
   @context_max 255
@@ -57,16 +57,13 @@ defmodule ExMailAccounts.Deliver do
     _, _ -> {{:error, :invalid}, meta(nil, nil, nil, :refused)}
   end
 
+  # capability/2 is the single source of the mode; deliver never computes it itself.
   defp check(ctx, email) do
     case Capability.capability(ctx.account, ctx.opts) do
-      {:inoperable, cause} ->
-        refuse(ctx, inoperable_error(cause), cause_text(cause))
-
-      {_capable, _cause} ->
-        case Mode.effective(ctx.account, ctx.opts) do
-          :sandbox -> capture(ctx, email)
-          :real -> send_real(ctx, email)
-        end
+      {:real_capable, _} -> send_real(ctx, email)
+      {:sandbox_capable, _} -> capture(ctx, email)
+      {:inoperable, cause} -> refuse(ctx, inoperable_error(cause), cause_text(cause))
+      _ -> refuse(ctx, :invalid, "invalid")
     end
   end
 
@@ -105,27 +102,22 @@ defmodule ExMailAccounts.Deliver do
         end
 
       {:error, reason} when reason in [:no_credential, :key_unavailable, :decryption_failed] ->
-        refuse(ctx, reason, Atom.to_string(reason))
+        refuse(ctx, reason, Atom.to_string(reason), :real)
 
       _ ->
-        refuse(ctx, :no_credential, "no_credential")
+        refuse(ctx, :no_credential, "no_credential", :real)
     end
   end
 
-  defp refuse(ctx, error, reason_text) do
-    mode =
-      if ctx.account,
-        do: Mode.effective(ctx.account, ctx.opts),
-        else: Mode.max_mode(ctx.opts)
-
+  # Refused rows record :sandbox, except a refusal on the real path (after capability said
+  # real-capable), which records :real.
+  defp refuse(ctx, error, reason_text, mode \\ :sandbox) do
     if ctx.account || ctx.owner, do: record(ctx, mode, :refused, reason_text, %{})
     {{:error, error}, meta(ctx, mode, :refused)}
   end
 
   # capability/2 causes mapped to deliver/3 errors.
-  defp inoperable_error(cause)
-       when cause in [:inactive, :provider_unsupported, :no_credential, :key_unavailable],
-       do: cause
+  defp inoperable_error(:inactive), do: :inactive
 
   defp inoperable_error(:not_found), do: :no_account
   defp inoperable_error(_), do: :invalid

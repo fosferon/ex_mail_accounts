@@ -18,8 +18,14 @@ defmodule ExMailAccounts.CapabilityTest do
   defp restore(v), do: Application.put_env(:ex_mail_accounts, :max_mode, v)
 
   defp account!(attrs \\ %{}, password \\ true) do
-    {:ok, acc} = ExMailAccounts.create_account(@owner, Map.merge(@attrs, attrs))
-    if password, do: ExMailAccounts.set_password(acc.id, "pw") |> elem(1), else: acc
+    {:ok, %Account{} = acc} = ExMailAccounts.create_account(@owner, Map.merge(@attrs, attrs))
+
+    if password do
+      {:ok, %Account{} = acc} = ExMailAccounts.set_password(acc.id, "pw")
+      acc
+    else
+      acc
+    end
   end
 
   test "inactive" do
@@ -29,7 +35,7 @@ defmodule ExMailAccounts.CapabilityTest do
 
   test "graph provider" do
     acc = account!(%{provider: "graph"})
-    assert {:inoperable, :provider_unsupported} = ExMailAccounts.capability(acc)
+    assert {:sandbox_capable, :provider_unsupported} = ExMailAccounts.capability(acc)
   end
 
   test "incomplete settings" do
@@ -42,25 +48,25 @@ defmodule ExMailAccounts.CapabilityTest do
       acc =
         account!(%{name: "n#{map_size(s)}#{:erlang.unique_integer([:positive])}", settings: s})
 
-      assert {:inoperable, :incomplete_settings} = ExMailAccounts.capability(acc)
+      assert {:sandbox_capable, :incomplete_settings} = ExMailAccounts.capability(acc)
     end
   end
 
   test "no credential: nil ref, and a ref not owned by the account" do
     acc = account!(%{}, false)
-    assert {:inoperable, :no_credential} = ExMailAccounts.capability(acc)
+    assert {:sandbox_capable, :no_credential} = ExMailAccounts.capability(acc)
 
     other = account!(%{name: "other"})
     stolen = %Account{acc | credential_ref: other.credential_ref}
-    assert {:inoperable, :no_credential} = ExMailAccounts.capability(stolen)
+    assert {:sandbox_capable, :no_credential} = ExMailAccounts.capability(stolen)
 
     gone = %Account{acc | credential_ref: Ecto.UUID.generate()}
-    assert {:inoperable, :no_credential} = ExMailAccounts.capability(gone)
+    assert {:sandbox_capable, :no_credential} = ExMailAccounts.capability(gone)
   end
 
   test "key unavailable (Review Focus 4) without raising" do
     acc = account!()
-    assert {:inoperable, :key_unavailable} = ExMailAccounts.capability(acc, @bad_keys)
+    assert {:sandbox_capable, :key_unavailable} = ExMailAccounts.capability(acc, @bad_keys)
   end
 
   test "sandbox mode" do
@@ -85,6 +91,35 @@ defmodule ExMailAccounts.CapabilityTest do
     assert {:real_capable, nil} = ExMailAccounts.capability(acc, max_mode: :real)
     Application.put_env(:ex_mail_accounts, :max_mode, :real)
     assert {:real_capable, nil} = ExMailAccounts.capability(acc)
+  end
+
+  test "inactive is the only inoperable cause and wins over every other" do
+    acc = %Account{
+      account!(%{is_active: false, provider: "graph", send_mode: "real", settings: %{}}, false)
+      | last_test_status: "failed"
+    }
+
+    assert {:inoperable, :inactive} = ExMailAccounts.capability(acc, max_mode: :real)
+  end
+
+  test "the first sandbox cause that applies is reported, in order" do
+    real = [max_mode: :real]
+    base = %Account{account!(%{send_mode: "real"}) | last_test_status: "failed"}
+
+    steps = [
+      {%Account{base | provider: "graph", settings: %{}, credential_ref: nil}, real,
+       :provider_unsupported},
+      {%Account{base | settings: %{}, credential_ref: nil}, real, :incomplete_settings},
+      {%Account{base | credential_ref: nil}, real, :no_credential},
+      {base, real ++ @bad_keys, :key_unavailable},
+      {%Account{base | send_mode: "sandbox"}, [max_mode: :sandbox], :mode_sandbox},
+      {base, [max_mode: :sandbox], :ceiling_sandbox},
+      {base, real, :last_test_failed}
+    ]
+
+    for {acc, opts, cause} <- steps do
+      assert {:sandbox_capable, ^cause} = ExMailAccounts.capability(acc, opts)
+    end
   end
 
   test "accepts an id; unknown and bad input" do

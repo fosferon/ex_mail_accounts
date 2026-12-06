@@ -26,11 +26,13 @@ defmodule ExMailAccounts.Capability do
 
   def capability(_, _), do: {:inoperable, :invalid}
 
+  # Inactive is the only inoperable cause. Otherwise the first cause that applies, in
+  # this order, makes the account sandbox-capable; none makes it real-capable.
   defp compute(account, opts) do
     cond do
       account.is_active != true -> {:inoperable, :inactive}
-      account.provider != "smtp" -> {:inoperable, :provider_unsupported}
-      not complete?(account.settings) -> {:inoperable, :incomplete_settings}
+      account.provider != "smtp" -> {:sandbox_capable, :provider_unsupported}
+      not complete?(account.settings) -> {:sandbox_capable, :incomplete_settings}
       true -> credential(account, opts)
     end
   end
@@ -45,8 +47,8 @@ defmodule ExMailAccounts.Capability do
 
   defp credential(account, opts) do
     case key_state(account, opts) do
-      :none -> {:inoperable, :no_credential}
-      :unavailable -> {:inoperable, :key_unavailable}
+      :none -> {:sandbox_capable, :no_credential}
+      :unavailable -> {:sandbox_capable, :key_unavailable}
       :ok -> mode(account, opts)
     end
   end

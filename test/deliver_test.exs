@@ -259,17 +259,55 @@ defmodule ExMailAccounts.DeliverTest do
     end
   end
 
-  describe "refusals" do
-    test "key unavailable: :key_unavailable and a refused row (Review Focus 4)",
+  describe "capability decides the mode" do
+    test "key unavailable on a real account captures, needing no key (Review Focus 4)",
          %{server: server} do
       acc = account!(server, %{send_mode: "real"})
 
-      assert {:error, :key_unavailable} =
-               ExMailAccounts.deliver(message(), @owner, @real ++ @bad_keys)
+      assert {:ok, :captured} = ExMailAccounts.deliver(message(), @owner, @real ++ @bad_keys)
+      assert TestSMTPServer.messages(server) == []
+      assert [%{status: "captured", mode: "sandbox", account_id: id}] = rows()
+      assert id == acc.id
+    end
+
+    test "a failed last test captures instead of sending", %{server: server} do
+      acc = account!(server, %{send_mode: "real"})
+      {:ok, _} = ExMailAccounts.test(acc.id, connect_to: {"127.0.0.1", 1})
+
+      assert {:sandbox_capable, :last_test_failed} =
+               ExMailAccounts.capability(acc.id, @real)
+
+      assert {:ok, :captured} = ExMailAccounts.deliver(message(), @owner, @real)
+      assert TestSMTPServer.messages(server) == []
+    end
+
+    test "an account with no password, incomplete settings or graph still captures",
+         %{server: server} do
+      acc = account!(server, %{send_mode: "real"})
+      {:ok, acc} = ExMailAccounts.clear_password(acc.id)
+      assert {:ok, :captured} = ExMailAccounts.deliver(message(), acc, @real)
+
+      {:ok, acc} = ExMailAccounts.update_account(acc.id, %{settings: %{}})
+      assert {:ok, :captured} = ExMailAccounts.deliver(message(), acc, @real)
+
+      {:ok, acc} = ExMailAccounts.update_account(acc.id, %{provider: "graph"})
+      assert {:ok, :captured} = ExMailAccounts.deliver(message(), acc, @real)
+
+      assert TestSMTPServer.messages(server) == []
+      assert Enum.map(rows(), & &1.status) == ~w(captured captured captured)
+    end
+  end
+
+  describe "refusals" do
+    test "inactive: :inactive and a refused row", %{server: server} do
+      acc = account!(server, %{is_active: false, send_mode: "real"})
+
+      assert {:error, :inactive} =
+               ExMailAccounts.deliver(message(), {:account, acc.id}, @real)
 
       assert TestSMTPServer.messages(server) == []
       assert [row] = rows()
-      assert row.status == "refused" and row.reason == "key_unavailable"
+      assert row.status == "refused" and row.reason == "inactive"
       assert row.account_id == acc.id
       assert row.to == nil and row.text_body == nil
     end
@@ -280,18 +318,6 @@ defmodule ExMailAccounts.DeliverTest do
       assert row.status == "refused" and row.reason == "no_account"
       assert row.account_id == nil
       assert {row.owner_type, row.owner_id} == {"site", "7"}
-    end
-
-    test "inactive and missing credential", %{server: server} do
-      acc = account!(server, %{is_active: false})
-      assert {:error, :inactive} = ExMailAccounts.deliver(message(), {:account, acc.id})
-
-      {:ok, acc} = ExMailAccounts.update_account(acc.id, %{is_active: true})
-      {:ok, _} = ExMailAccounts.clear_password(acc.id)
-      assert {:error, :no_credential} = ExMailAccounts.deliver(message(), acc)
-
-      assert Enum.map(rows(), &{&1.status, &1.reason}) ==
-               [{"refused", "inactive"}, {"refused", "no_credential"}]
     end
 
     test "an inactive default is not resolved by owner", %{server: server} do
