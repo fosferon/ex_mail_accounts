@@ -133,6 +133,16 @@ defmodule ExMailAccounts.Account do
     change(account, credential_ref: ref)
   end
 
+  @doc "Internal: records a connection test result (not part of the public cast)."
+  def test_result_changeset(%__MODULE__{} = account, status, error)
+      when status in ["ok", "failed"] and (is_binary(error) or is_nil(error)) do
+    change(account,
+      last_test_at: DateTime.utc_now(),
+      last_test_status: status,
+      last_error: error
+    )
+  end
+
   defp blank_to_nil(v) when is_binary(v) do
     if String.valid?(v) and String.trim(v) == "", do: nil, else: v
   end

@@ -105,6 +105,90 @@ defmodule ExMailAccounts do
   @spec max_mode(keyword) :: :real | :sandbox
   defdelegate max_mode(opts \\ []), to: ExMailAccounts.Mode
 
+  @doc """
+  Tests the account's SMTP settings by opening a real session (connect, EHLO, STARTTLS or
+  SSL per settings, AUTH) and closing it; no message is sent. Records `last_test_at`,
+  `last_test_status` (`"ok" | "failed"`) and a redacted `last_error`.
+
+  Returns `{:ok, account}` whenever the test ran, passed or failed (the outcome is in
+  `last_test_status`). Returns `{:error, reason}` for bad input, `:not_found`,
+  `:provider_unsupported`, `:no_credential`, `:key_unavailable` or `:decryption_failed`;
+  when the account exists those also record `"failed"` with a short reason.
+
+  Options besides `:repo`/`:prefix` and the ex_secrets options: `:probe_timeout` (ms,
+  default 15 000) and `:connect_to` (`{host, port}` to dial instead of the stored endpoint,
+  for tests and forwarded diagnostics).
+  """
+  @spec test(String.t(), keyword) :: {:ok, Account.t()} | {:error, reason | :provider_unsupported}
+  def test(id, opts \\ [])
+  def test(_, opts) when not is_list(opts), do: {:error, :invalid}
+
+  def test(id, opts) do
+    with {:ok, repo, rp} <- config(opts),
+         {:ok, account} <- fetch(repo, rp, id) do
+      case probe_account(account, opts) do
+        :ok ->
+          record_test(repo, rp, account, "ok", nil)
+
+        {:failed, text} ->
+          record_test(repo, rp, account, "failed", text)
+
+        {:refused, reason, text} ->
+          with {:ok, _} <- record_test(repo, rp, account, "failed", text),
+               do: {:error, reason}
+      end
+    end
+  end
+
+  defp probe_account(%Account{provider: "smtp"} = account, opts) do
+    case fetch_password(account, opts) do
+      {:ok, password} ->
+        probe_opts = [
+          timeout: probe_timeout(opts),
+          connect_to: Keyword.get(opts, :connect_to)
+        ]
+
+        case ExMailAccounts.SMTP.probe(
+               ExMailAccounts.SMTP.adapter_options(account, password),
+               probe_opts
+             ) do
+          :ok -> :ok
+          {:error, text} -> {:failed, text}
+        end
+
+      {:error, :no_credential} ->
+        {:refused, :no_credential, "no credential"}
+
+      {:error, :key_unavailable} ->
+        {:refused, :key_unavailable, "key unavailable"}
+
+      {:error, :decryption_failed} ->
+        {:refused, :decryption_failed, "credential could not be decrypted"}
+    end
+  rescue
+    # Never the exception's message: a raise here can carry settings or the password.
+    _ -> {:failed, "the stored settings are incomplete or malformed"}
+  end
+
+  defp probe_account(%Account{}, _opts),
+    do: {:refused, :provider_unsupported, "provider not supported"}
+
+  defp probe_timeout(opts) do
+    case Keyword.get(opts, :probe_timeout) do
+      t when is_integer(t) and t > 0 -> t
+      _ -> 15_000
+    end
+  end
+
+  defp record_test(repo, rp, account, status, error) do
+    case account |> Account.test_result_changeset(status, error) |> repo.update(rp) do
+      {:ok, updated} -> {:ok, updated}
+      {:error, _} -> {:error, :invalid}
+    end
+  rescue
+    Ecto.StaleEntryError -> {:error, :not_found}
+  end
+
   @secret_name "smtp_password"
   @secret_type "smtp.password"
   @secret_owner_type "mail_account"
