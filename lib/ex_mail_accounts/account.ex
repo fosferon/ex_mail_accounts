@@ -1,0 +1,140 @@
+defmodule ExMailAccounts.Account do
+  @moduledoc "Ecto schema for `mail_accounts`: non-secret SMTP settings plus a reference to the credential in ex_secrets."
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key {:id, :binary_id, autogenerate: true}
+  @timestamps_opts [type: :utc_datetime_usec]
+
+  schema "mail_accounts" do
+    field(:owner_type, :string)
+    field(:owner_id, :string)
+    field(:name, :string, default: "default")
+    field(:email_address, :string)
+    field(:display_name, :string)
+    field(:provider, :string, default: "smtp")
+    field(:settings, :map, default: %{})
+    field(:credential_ref, Ecto.UUID)
+    field(:send_mode, :string, default: "sandbox")
+    field(:is_default, :boolean, default: false)
+    field(:is_active, :boolean, default: true)
+    field(:last_test_at, :utc_datetime_usec)
+    field(:last_test_status, :string)
+    field(:last_error, :string)
+    timestamps()
+  end
+
+  @type t :: %__MODULE__{}
+
+  @cast [
+    :name,
+    :email_address,
+    :display_name,
+    :provider,
+    :settings,
+    :credential_ref,
+    :send_mode,
+    :is_default,
+    :is_active
+  ]
+  @text [:name, :email_address, :display_name, :owner_type, :owner_id]
+  @email ~r/\A[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+\z/
+  @settings_keys ~w(host port ssl tls username)
+  @tls ~w(always never if_available)
+
+  @doc "Changeset for the caller-editable fields. Owner is set by the context, not cast."
+  def changeset(%__MODULE__{} = account, attrs) do
+    account
+    |> cast(attrs, @cast)
+    |> validate_required([:email_address, :name])
+    |> validate_format(:email_address, @email)
+    |> validate_inclusion(:provider, ~w(smtp graph))
+    |> validate_inclusion(:send_mode, ~w(sandbox real))
+    |> validate_text(@text)
+    |> validate_no_newlines([:email_address, :display_name, :name])
+    |> update_change(:settings, &stringify_keys/1)
+    |> validate_settings()
+    |> validate_owner()
+    |> unique_constraint(:name,
+      name: :mail_accounts_owner_type_owner_id_name_index,
+      message: "has already been taken"
+    )
+    |> unique_constraint(:is_default,
+      name: :mail_accounts_one_default_per_owner_index,
+      message: "default already set"
+    )
+  end
+
+  @doc "Sets the owner on a new account."
+  def put_owner(%__MODULE__{} = account, {type, id}) do
+    %{account | owner_type: type, owner_id: id}
+  end
+
+  defp validate_owner(changeset) do
+    type = get_field(changeset, :owner_type)
+    id = get_field(changeset, :owner_id)
+
+    cond do
+      is_nil(type) and is_nil(id) ->
+        changeset
+
+      is_binary(type) and Regex.match?(~r/\A[a-z][a-z0-9_]{0,63}\z/, type) and is_binary(id) and
+          id != "" ->
+        changeset
+
+      true ->
+        add_error(changeset, :owner_type, "invalid owner")
+    end
+  end
+
+  defp validate_text(changeset, fields) do
+    Enum.reduce(fields, changeset, fn field, cs ->
+      validate_change(cs, field, fn _, v ->
+        if clean_text?(v), do: [], else: [{field, "must be valid text without NUL"}]
+      end)
+    end)
+  end
+
+  defp validate_no_newlines(changeset, fields) do
+    Enum.reduce(fields, changeset, fn field, cs ->
+      validate_change(cs, field, fn _, v ->
+        if is_binary(v) and String.match?(v, ~r/[\r\n]/),
+          do: [{field, "must not contain line breaks"}],
+          else: []
+      end)
+    end)
+  end
+
+  defp stringify_keys(map) when is_map(map) do
+    Map.new(map, fn
+      {k, v} when is_atom(k) -> {Atom.to_string(k), v}
+      kv -> kv
+    end)
+  end
+
+  defp stringify_keys(other), do: other
+
+  defp validate_settings(changeset) do
+    validate_change(changeset, :settings, fn _, settings ->
+      if is_map(settings) and Enum.all?(settings, &valid_setting?/1),
+        do: [],
+        else: [settings: "has invalid or unsupported keys"]
+    end)
+  end
+
+  defp valid_setting?({"host", v}),
+    do: clean_text?(v) and is_binary(v) and v != "" and not String.match?(v, ~r/[\r\n\s]/)
+
+  defp valid_setting?({"username", v}),
+    do: is_binary(v) and clean_text?(v) and not String.match?(v, ~r/[\r\n]/)
+
+  defp valid_setting?({"port", v}), do: is_integer(v) and v in 1..65_535
+  defp valid_setting?({"ssl", v}), do: is_boolean(v)
+  defp valid_setting?({"tls", v}), do: v in @tls
+  defp valid_setting?({k, _}) when k in @settings_keys, do: false
+  defp valid_setting?(_), do: false
+
+  @doc false
+  def clean_text?(v) when is_binary(v), do: String.valid?(v) and not String.contains?(v, <<0>>)
+  def clean_text?(_), do: true
+end
