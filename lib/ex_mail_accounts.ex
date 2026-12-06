@@ -211,7 +211,8 @@ defmodule ExMailAccounts do
   rows keep no addresses and no body. A failed row write is logged (without content) and
   never changes the result.
 
-  Options: `:context` (text label stored on the row), `:max_mode`, `:resolver`, `:repo`,
+  Options: `:context` (text label stored on the row), `:max_mode` (can only lower the app
+  env ceiling, see `max_mode/1`), `:resolver`, `:repo`,
   `:prefix`, and the ex_secrets options. Telemetry: `[:ex_mail_accounts, :deliver]` span
   with metadata `%{account_id, owner_type, mode, status}`. Never raises.
   """
@@ -280,7 +281,11 @@ defmodule ExMailAccounts do
 
   def default_account(_, _), do: {:error, :invalid}
 
-  @doc "The boot ceiling (`:real | :sandbox`) from `opts[:max_mode]` or app env; default `:sandbox`."
+  @doc """
+  The send-mode ceiling (`:real | :sandbox`). The app env `max_mode` (default `:sandbox`)
+  is the boot ceiling; `opts[:max_mode]` can only lower it: `:real` only when both are
+  `:real` (an absent option counts as `:real`).
+  """
   @spec max_mode(keyword) :: :real | :sandbox
   defdelegate max_mode(opts \\ []), to: ExMailAccounts.Mode
 

@@ -1,7 +1,7 @@
 defmodule ExMailAccounts.CapabilityTest do
   use ExMailAccounts.DataCase, async: false
 
-  alias ExMailAccounts.{Account, Mode}
+  alias ExMailAccounts.Account
 
   @owner {"site", 9}
   @settings %{"host" => "smtp.example.com", "port" => 587, "username" => "ida"}
@@ -75,10 +75,15 @@ defmodule ExMailAccounts.CapabilityTest do
 
   test "real account under a sandbox ceiling (Review Focus 2)" do
     acc = account!(%{send_mode: "real"})
-    assert {:sandbox_capable, :ceiling_sandbox} = ExMailAccounts.capability(acc)
 
     assert {:sandbox_capable, :ceiling_sandbox} =
              ExMailAccounts.capability(acc, max_mode: :sandbox)
+
+    Application.put_env(:ex_mail_accounts, :max_mode, :sandbox)
+    assert {:sandbox_capable, :ceiling_sandbox} = ExMailAccounts.capability(acc)
+
+    assert {:sandbox_capable, :ceiling_sandbox} =
+             ExMailAccounts.capability(acc, max_mode: :real)
   end
 
   test "last test failed" do
@@ -132,19 +137,18 @@ defmodule ExMailAccounts.CapabilityTest do
     assert {:inoperable, :invalid} = ExMailAccounts.capability(acc, :bad)
   end
 
-  test "Mode.effective and max_mode" do
-    real = %Account{send_mode: "real"}
-    sb = %Account{send_mode: "sandbox"}
-    assert Mode.effective(real, max_mode: :real) == :real
-    assert Mode.effective(real, max_mode: :sandbox) == :sandbox
-    assert Mode.effective(sb, max_mode: :real) == :sandbox
-    assert Mode.effective(real, max_mode: "real") == :sandbox
-    assert Mode.effective(real, []) == :sandbox
+  test "max_mode: opts can only lower the app env ceiling" do
     Application.put_env(:ex_mail_accounts, :max_mode, :real)
-    assert Mode.effective(real, []) == :real
     assert ExMailAccounts.max_mode([]) == :real
+    assert ExMailAccounts.max_mode(max_mode: :real) == :real
     assert ExMailAccounts.max_mode(max_mode: :sandbox) == :sandbox
-    Application.put_env(:ex_mail_accounts, :max_mode, :bogus)
-    assert ExMailAccounts.max_mode([]) == :sandbox
+    assert ExMailAccounts.max_mode(max_mode: "real") == :sandbox
+
+    for env <- [:sandbox, :bogus, "real", nil] do
+      if env, do: Application.put_env(:ex_mail_accounts, :max_mode, env)
+      if is_nil(env), do: Application.delete_env(:ex_mail_accounts, :max_mode)
+      assert ExMailAccounts.max_mode([]) == :sandbox
+      assert ExMailAccounts.max_mode(max_mode: :real) == :sandbox
+    end
   end
 end

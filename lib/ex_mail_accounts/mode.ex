@@ -1,20 +1,24 @@
 defmodule ExMailAccounts.Mode do
   @moduledoc """
-  Effective send mode. An account's `send_mode` is capped by the boot ceiling
-  (`opts[:max_mode]`, else `config :ex_mail_accounts, max_mode:`, default `:sandbox`).
-  Only `:real` on both sides yields `:real`; any other ceiling value counts as `:sandbox`.
+  The send-mode ceiling. The app env `config :ex_mail_accounts, max_mode:` (default
+  `:sandbox`) is the boot ceiling; `opts[:max_mode]` can only lower it, never raise it.
+  The ceiling is `:real` only when the app env is `:real` and `opts[:max_mode]` is absent
+  or `:real`; any other value on either side counts as `:sandbox`.
   """
   alias ExMailAccounts.Account
 
   @doc "The ceiling: `:real` or `:sandbox`."
   @spec max_mode(keyword) :: :real | :sandbox
   def max_mode(opts) do
-    value =
-      if is_list(opts) and Keyword.keyword?(opts) and Keyword.has_key?(opts, :max_mode),
-        do: Keyword.get(opts, :max_mode),
-        else: Application.get_env(:ex_mail_accounts, :max_mode, :sandbox)
+    requested =
+      if is_list(opts) and Keyword.keyword?(opts),
+        do: Keyword.get(opts, :max_mode, :real),
+        else: :sandbox
 
-    if value == :real, do: :real, else: :sandbox
+    if Application.get_env(:ex_mail_accounts, :max_mode, :sandbox) == :real and
+         requested == :real,
+       do: :real,
+       else: :sandbox
   end
 
   @doc "`:real` only when the account's `send_mode` and the ceiling are both real."

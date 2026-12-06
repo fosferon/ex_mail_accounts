@@ -93,11 +93,22 @@ defmodule ExMailAccounts.DeliverTest do
     test "ceiling sandbox caps an account switched to real (Review Focus 2)", %{server: server} do
       acc = account!(server, %{send_mode: "real"})
 
-      assert {:sandbox_capable, :ceiling_sandbox} = ExMailAccounts.capability(acc)
-      assert {:ok, :captured} = ExMailAccounts.deliver(message(), @owner)
+      assert {:sandbox_capable, :ceiling_sandbox} =
+               ExMailAccounts.capability(acc, max_mode: :sandbox)
+
       assert {:ok, :captured} = ExMailAccounts.deliver(message(), @owner, max_mode: :sandbox)
       assert TestSMTPServer.messages(server) == []
-      assert Enum.map(rows(), & &1.status) == ["captured", "captured"]
+      assert Enum.map(rows(), & &1.status) == ["captured"]
+    end
+
+    test "opts cannot raise a sandbox app ceiling to real", %{server: server} do
+      account!(server, %{send_mode: "real"})
+      Application.put_env(:ex_mail_accounts, :max_mode, :sandbox)
+      on_exit(fn -> Application.put_env(:ex_mail_accounts, :max_mode, :real) end)
+
+      assert {:ok, :captured} = ExMailAccounts.deliver(message(), @owner, max_mode: :real)
+      assert TestSMTPServer.messages(server) == []
+      assert [%{status: "captured", mode: "sandbox"}] = rows()
     end
   end
 

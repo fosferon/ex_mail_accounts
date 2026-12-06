@@ -20,3 +20,7 @@ config :logger, level: :warning
 
 # Lets ExMailAccounts.test/2 honour :connect_to (tests dial a local server).
 config :ex_mail_accounts, allow_connect_to: true
+
+# The app ceiling is real in tests so real sends can be exercised; tests that need a
+# sandbox ceiling pass `max_mode: :sandbox` (opts can only lower it).
+config :ex_mail_accounts, max_mode: :real
