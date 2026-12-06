@@ -251,6 +251,24 @@ defmodule ExMailAccountsTest do
       assert {:error, :not_found} = ExSecrets.describe(sid, repo: TestRepo)
     end
 
+    test "a lost credential_ref is recovered through lookup and the secret deleted" do
+      acc = create!()
+      sid = put_cred!({"mail_account", acc.id})
+      assert acc.credential_ref == nil
+      assert {:ok, _} = ExMailAccounts.delete_account(acc.id)
+      assert {:error, :not_found} = ExSecrets.describe(sid, repo: TestRepo)
+    end
+
+    test "a ref to someone else's secret still finds and deletes the account's own" do
+      acc = create!()
+      foreign = put_cred!({"site", "1"})
+      own = put_cred!({"mail_account", acc.id})
+      set_ref!(acc, foreign)
+      assert {:ok, _} = ExMailAccounts.delete_account(acc.id)
+      assert {:ok, _} = ExSecrets.describe(foreign, repo: TestRepo)
+      assert {:error, :not_found} = ExSecrets.describe(own, repo: TestRepo)
+    end
+
     test "never deletes a secret owned by someone else" do
       acc = create!()
       sid = put_cred!({"site", "1"})

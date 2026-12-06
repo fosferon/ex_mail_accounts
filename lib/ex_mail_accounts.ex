@@ -198,7 +198,12 @@ defmodule ExMailAccounts do
     end
   end
 
-  @doc "Deletes an account and its ex_secrets credential (when `credential_ref` is set)."
+  @doc """
+  Deletes an account and its own ex_secrets credential. The secret is found the same way
+  as in `clear_password/2`: through `credential_ref` when it points at the account's own
+  secret, else by lookup (owner `{"mail_account", id}`, name `"smtp_password"`), so a lost
+  ref is recovered. A secret owned by anyone else is never deleted.
+  """
   @spec delete_account(String.t(), keyword) :: {:ok, Account.t()} | {:error, reason}
   def delete_account(id, opts \\ [])
   def delete_account(_, opts) when not is_list(opts), do: {:error, :invalid}
@@ -207,7 +212,7 @@ defmodule ExMailAccounts do
     with {:ok, repo, rp} <- config(opts) do
       atomic(repo, fn ->
         with {:ok, account} <- fetch(repo, rp, id),
-             :ok <- delete_credential(account, opts) do
+             :ok <- delete_secret(account, opts) do
           delete_row(repo, rp, account)
         end
       end)
@@ -640,32 +645,6 @@ defmodule ExMailAccounts do
         {:error, reason} when is_atom(reason) -> {:error, reason}
         _ -> {:error, :invalid}
       end
-    end
-  end
-
-  defp delete_credential(%Account{credential_ref: nil}, _opts), do: :ok
-
-  defp delete_credential(%Account{credential_ref: ref, id: id}, opts) do
-    case ExSecrets.describe(ref, secrets_opts(opts)) do
-      {:ok, %{owner_type: "mail_account", owner_id: ^id}} ->
-        case ExSecrets.delete(ref, secrets_opts(opts)) do
-          :ok -> :ok
-          {:error, :not_found} -> :ok
-          {:error, reason} when is_atom(reason) -> {:error, reason}
-          _ -> {:error, :invalid}
-        end
-
-      {:ok, _other_owner} ->
-        :ok
-
-      {:error, :not_found} ->
-        :ok
-
-      {:error, reason} when is_atom(reason) ->
-        {:error, reason}
-
-      _ ->
-        {:error, :invalid}
     end
   end
 
