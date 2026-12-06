@@ -452,6 +452,32 @@ defmodule ExMailAccounts.DeliverTest do
       assert Enum.all?(rows(), &(&1.status == "refused"))
     end
 
+    test "Reply-To with two or more entries is :invalid in both modes, with a refused row",
+         %{server: server} do
+      acc = account!(server, %{send_mode: "real"})
+      two = [{"A", "a@example.org"}, "b@example.org"]
+      three = ["a@example.org", "b@example.org", "c@example.org"]
+
+      for opts <- [@real, [max_mode: :sandbox]], list <- [two, three] do
+        assert {:error, :invalid} =
+                 ExMailAccounts.deliver(%{message() | reply_to: list}, @owner, opts)
+      end
+
+      assert TestSMTPServer.messages(server) == []
+      assert length(rows()) == 4
+
+      assert Enum.all?(
+               rows(),
+               &(&1.status == "refused" and &1.account_id == acc.id and &1.reply_to == nil)
+             )
+
+      # one entry in a list is still accepted
+      assert {:ok, :captured} =
+               ExMailAccounts.deliver(%{message() | reply_to: ["a@example.org"]}, @owner,
+                 max_mode: :sandbox
+               )
+    end
+
     test "bad opts are :invalid without a row" do
       assert {:error, :invalid} = ExMailAccounts.deliver(message(), @owner, :bad)
       assert {:error, :invalid} = ExMailAccounts.deliver(message(), @owner, [:bad])

@@ -204,11 +204,12 @@ defmodule ExMailAccounts.Deliver do
 
   defp reply_to(nil), do: {:ok, nil}
 
+  # One Reply-To address at most: a list of two or more is refused, not silently cut.
   defp reply_to(list) when is_list(list) do
     case recipients(list) do
       {:ok, []} -> {:ok, nil}
       {:ok, [one]} -> {:ok, one}
-      other -> other
+      _ -> :error
     end
   end
 

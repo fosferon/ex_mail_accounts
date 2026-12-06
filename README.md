@@ -225,7 +225,7 @@ What `deliver/3` does:
 
 - The From address is always the account's address. The name is the account's display name,
   else the caller's From name, else none. The caller's From address is dropped.
-- Reply-To is kept.
+- Reply-To is kept. At most one Reply-To address: two or more give `{:error, :invalid}`.
 - Recipients and Reply-To must be ASCII `local@domain.tld`; IDN domains are refused with
   `{:error, :invalid}`. At least one recipient and a text or HTML body are required.
 - Caller headers are an allowlist: `X-*`, `List-*`, `In-Reply-To`, `References`, `Message-ID`,
