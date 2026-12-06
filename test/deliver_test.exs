@@ -354,7 +354,7 @@ defmodule ExMailAccounts.DeliverTest do
       {:ok, acc} = ExMailAccounts.clear_password(acc.id)
       assert {:ok, :captured} = ExMailAccounts.deliver(message(), acc, @real)
 
-      {:ok, acc} = ExMailAccounts.update_account(acc.id, %{settings: %{}})
+      {:ok, acc} = ExMailAccounts.update_account(acc.id, %{settings: %{"port" => nil}})
       assert {:ok, :captured} = ExMailAccounts.deliver(message(), acc, @real)
 
       {:ok, acc} = ExMailAccounts.update_account(acc.id, %{provider: "graph"})

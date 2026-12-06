@@ -137,6 +137,9 @@ any term, stored as text.
 - `email_address` is ASCII `local@domain.tld`. IDN domains are refused.
 - `delete_account/2` also deletes the stored password.
 
+`update_account/3` merges `settings` over the stored ones: a key you leave out keeps its
+value, a key given as `nil` is removed. `settings: %{"port" => 2525}` changes only the port.
+
 Use `update_account/3` to edit connection settings, not a changeset written straight to the
 repo: it also clears the password and the last test result when they no longer apply.
 

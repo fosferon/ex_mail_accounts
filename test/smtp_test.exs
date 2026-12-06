@@ -319,8 +319,41 @@ defmodule ExMailAccounts.SMTPTest do
 
     test "removing host clears the credential", %{server: server} do
       acc = account!(local(server.port))
-      settings = Map.delete(acc.settings, "host")
-      assert {:ok, up} = ExMailAccounts.update_account(acc.id, %{settings: settings})
+      assert {:ok, up} = ExMailAccounts.update_account(acc.id, %{settings: %{"host" => nil}})
+      assert up.credential_ref == nil
+    end
+
+    test "settings merge: absent keys keep their value, a nil key is removed",
+         %{server: server} do
+      acc = account!(local(server.port))
+      {:ok, acc} = ExMailAccounts.test(acc.id)
+      ref = acc.credential_ref
+
+      assert {:ok, up} = ExMailAccounts.update_account(acc.id, %{settings: %{"port" => 2626}})
+      assert up.settings == Map.put(acc.settings, "port", 2626)
+      assert up.credential_ref == ref
+      assert up.last_test_status == nil
+
+      assert {:ok, up} = ExMailAccounts.update_account(acc.id, %{settings: %{tls: nil}})
+      assert up.settings == acc.settings |> Map.put("port", 2626) |> Map.delete("tls")
+      assert up.credential_ref == ref
+
+      assert {:ok, same} = ExMailAccounts.update_account(acc.id, %{settings: %{}})
+      assert same.settings == up.settings
+    end
+
+    test "settings merge: host change detection uses the merged result", %{server: server} do
+      acc = account!(local(server.port))
+      ref = acc.credential_ref
+
+      # host absent from the update: same server, credential kept
+      assert {:ok, up} = ExMailAccounts.update_account(acc.id, %{settings: %{"username" => "x"}})
+      assert up.settings["host"] == "127.0.0.1"
+      assert up.credential_ref == ref
+
+      # host removed with nil: credential cleared
+      assert {:ok, up} = ExMailAccounts.update_account(acc.id, %{settings: %{"host" => nil}})
+      refute Map.has_key?(up.settings, "host")
       assert up.credential_ref == nil
     end
 
@@ -361,8 +394,7 @@ defmodule ExMailAccounts.SMTPTest do
     test "removing port resets the last test", %{server: server} do
       acc = account!(local(server.port))
       {:ok, acc} = ExMailAccounts.test(acc.id)
-      settings = Map.delete(acc.settings, "port")
-      assert {:ok, up} = ExMailAccounts.update_account(acc.id, %{settings: settings})
+      assert {:ok, up} = ExMailAccounts.update_account(acc.id, %{settings: %{"port" => nil}})
       assert up.credential_ref == acc.credential_ref
       assert up.last_test_at == nil and up.last_test_status == nil
     end

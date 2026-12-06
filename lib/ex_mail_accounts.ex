@@ -41,8 +41,11 @@ defmodule ExMailAccounts do
   @doc """
   Updates an account's editable fields. The owner never changes.
 
-  Changing the `"host"` setting (compared trimmed and case-insensitively, including
-  removing it) clears the stored password: the account's own ex_secrets secret is
+  `settings` is merged over the stored settings: a key absent from the update keeps its
+  stored value; a key given as `nil` is removed. `settings: %{}` changes nothing.
+
+  Changing the `"host"` setting in the merged result (compared trimmed and
+  case-insensitively, including removing it) clears the stored password: the account's own ex_secrets secret is
   deleted and `credential_ref` becomes nil, all in one atomic unit, so a password is never
   sent to a server it was not entered for. Changing `"port"`, `"username"`, `"ssl"` or
   `"tls"` keeps the password (STARTTLS is forced for non-loopback hosts, so those changes
@@ -62,7 +65,7 @@ defmodule ExMailAccounts do
          {:ok, attrs} <- normalize_attrs(attrs) do
       atomic(repo, fn ->
         with {:ok, account} <- fetch(repo, rp, id) do
-          changeset = Account.changeset(account, attrs)
+          changeset = Account.changeset(account, merge_settings(account, attrs))
 
           cond do
             not changeset.valid? ->
@@ -86,6 +89,27 @@ defmodule ExMailAccounts do
       end)
     end
   end
+
+  # Settings in an update are merged over the stored ones: a key absent from the update
+  # keeps its stored value, a key given as nil is removed. Anything that is not a map is
+  # left for the changeset to refuse.
+  defp merge_settings(%Account{settings: stored}, %{"settings" => given} = attrs)
+       when is_map(given) and not is_struct(given) do
+    stored = if is_map(stored), do: stored, else: %{}
+
+    merged =
+      Enum.reduce(given, stored, fn
+        {k, nil}, acc -> Map.delete(acc, settings_key(k))
+        {k, v}, acc -> Map.put(acc, settings_key(k), v)
+      end)
+
+    Map.put(attrs, "settings", merged)
+  end
+
+  defp merge_settings(_account, attrs), do: attrs
+
+  defp settings_key(k) when is_atom(k) and not is_nil(k), do: Atom.to_string(k)
+  defp settings_key(k), do: k
 
   defp reset_last_test(changeset),
     do:

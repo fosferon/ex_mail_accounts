@@ -177,7 +177,10 @@ defmodule ExMailAccounts.ReadmeTest do
       })
 
     assert ExMailAccounts.capability(a) == {:sandbox_capable, :provider_unsupported}
-    {:ok, a} = ExMailAccounts.update_account(a.id, %{provider: "smtp", settings: %{}})
+
+    {:ok, a} =
+      ExMailAccounts.update_account(a.id, %{provider: "smtp", settings: %{"port" => nil}})
+
     assert ExMailAccounts.capability(a) == {:sandbox_capable, :incomplete_settings}
     {:ok, a} = ExMailAccounts.update_account(a.id, %{settings: settings})
     assert ExMailAccounts.capability(a) == {:sandbox_capable, :no_credential}
