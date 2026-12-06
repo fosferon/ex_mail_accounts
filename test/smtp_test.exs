@@ -260,8 +260,7 @@ defmodule ExMailAccounts.SMTPTest do
         )
 
       assert {:error, text} = no_leak(fn -> SMTP.deliver(email, opts!(acc), 300) end)
-      assert text == SMTP.silence_message(silent.port, false)
-      assert text =~ "never answered"
+      assert text == "timeout (the message may have been sent)"
     end
   end
 

@@ -22,6 +22,7 @@ defmodule ExMailAccounts.SMTP do
   @deliver_timeout 30_000
   @probe_timeout 15_000
   @connect_timeout 10_000
+  @send_timeout "timeout (the message may have been sent)"
 
   @doc """
   Swoosh SMTP adapter options for `account` with `password`, or `{:error, text}`.
@@ -65,7 +66,9 @@ defmodule ExMailAccounts.SMTP do
 
   @doc """
   Sends `email` through `Swoosh.Adapters.SMTP` with `options` (from `adapter_options/2`),
-  bounded at `timeout` ms (default 30 s). Returns `:ok` or `{:error, text}`.
+  bounded at `timeout` ms (default 30 s). Returns `:ok` or `{:error, text}`. A timeout
+  (the bound, or a socket timeout) is `"timeout (the message may have been sent)"`: the
+  session may have been cut off after the server accepted the message.
   """
   @spec deliver(Swoosh.Email.t(), keyword, pos_integer) :: :ok | {:error, String.t()}
   def deliver(email, options, timeout \\ @deliver_timeout) do
@@ -73,13 +76,26 @@ defmodule ExMailAccounts.SMTP do
     ssl = options[:ssl] == true
 
     case run_bounded(fn -> Swoosh.Adapters.SMTP.deliver(email, options) end, timeout) do
-      {:ok, {:ok, _receipt}} -> :ok
-      {:ok, {:error, reason}} -> {:error, Redact.reason(reason, port: port, ssl: ssl)}
-      {:ok, _other} -> {:error, "delivery failed"}
-      :timeout -> {:error, timeout_message(port, ssl, timeout)}
-      {:error, :crashed} -> {:error, "delivery failed"}
+      {:ok, {:ok, _receipt}} ->
+        :ok
+
+      {:ok, {:error, reason}} ->
+        {:error, send_reason(Redact.reason(reason, port: port, ssl: ssl))}
+
+      {:ok, _other} ->
+        {:error, "delivery failed"}
+
+      :timeout ->
+        {:error, @send_timeout}
+
+      {:error, :crashed} ->
+        {:error, "delivery failed"}
     end
   end
+
+  # A send cut off by a timeout may have reached the server: say so.
+  defp send_reason("timeout"), do: @send_timeout
+  defp send_reason(text), do: text
 
   @doc """
   Opens an SMTP session (connect, EHLO, STARTTLS/SSL per options, AUTH) and closes it;

@@ -194,7 +194,9 @@ defmodule ExMailAccounts do
   ceiling, a failed last test, no password, an unavailable key, ...) captures the message
   into `mail_deliveries` and returns `{:ok, :captured}`: no password is fetched, no key is
   needed, no network is touched. `:real_capable` fetches the password, sends over SMTP
-  (bounded) and returns `{:ok, :sent}` or `{:error, :delivery_failed}`.
+  (bounded) and returns `{:ok, :sent}` or `{:error, :delivery_failed}`. A
+  `:delivery_failed` whose row reason is `"timeout (the message may have been sent)"` may
+  mean the message went out: the session was cut off, possibly after the server took it.
 
   A message must be a `%Swoosh.Email{}` with at least one valid recipient (to, cc or bcc;
   every recipient and Reply-To address must pass the same rule as an account's
