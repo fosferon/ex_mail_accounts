@@ -7,7 +7,19 @@ defmodule ExMailAccounts do
   reads `:repo` and `:prefix` from it or from `config :ex_mail_accounts`. A missing repo, a
   bad prefix or non-list opts return `{:error, :invalid}`; nothing here raises on bad input.
 
-  Errors are atoms: `:invalid`, `:not_found`, `:conflict`, `:key_unavailable`, `:no_credential`, `:decryption_failed`.
+  Errors are `{:error, atom}`:
+
+    * `:invalid` – bad input, bad options or a missing repo
+    * `:not_found` – no account with that id
+    * `:conflict` – a duplicate name, or a second default for the owner
+    * `:key_unavailable` – the ex_secrets key cannot be read
+    * `:no_credential` – no usable stored password
+    * `:decryption_failed` – the stored password could not be decrypted
+    * `:no_account` – `deliver/3` found no account for the scope
+    * `:inactive` – `deliver/3` through an inactive account
+    * `:delivery_failed` – the SMTP send failed (see the delivery row's reason)
+
+  `test/2` can also return `:provider_unsupported`.
   """
   import Ecto.Query
 
@@ -21,6 +33,9 @@ defmodule ExMailAccounts do
           | :key_unavailable
           | :no_credential
           | :decryption_failed
+          | :no_account
+          | :inactive
+          | :delivery_failed
 
   @doc "Creates an account for `owner`. Unique name per owner; one default per owner."
   @spec create_account(owner, map | keyword, keyword) :: {:ok, Account.t()} | {:error, reason}
