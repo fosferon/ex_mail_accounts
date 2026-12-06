@@ -1,0 +1,115 @@
+defmodule ExMailAccounts.CapabilityTest do
+  use ExMailAccounts.DataCase, async: false
+
+  alias ExMailAccounts.{Account, Mode}
+
+  @owner {"site", 9}
+  @settings %{"host" => "smtp.example.com", "port" => 587, "username" => "ida"}
+  @attrs %{name: "main", email_address: "ida@example.com", settings: @settings}
+  @bad_keys [key_provider: {ExMailAccounts.TestKeys, current: "k1", key: "", unavailable: true}]
+
+  setup do
+    old = Application.get_env(:ex_mail_accounts, :max_mode)
+    on_exit(fn -> restore(old) end)
+    :ok
+  end
+
+  defp restore(nil), do: Application.delete_env(:ex_mail_accounts, :max_mode)
+  defp restore(v), do: Application.put_env(:ex_mail_accounts, :max_mode, v)
+
+  defp account!(attrs \\ %{}, password \\ true) do
+    {:ok, acc} = ExMailAccounts.create_account(@owner, Map.merge(@attrs, attrs))
+    if password, do: ExMailAccounts.set_password(acc.id, "pw") |> elem(1), else: acc
+  end
+
+  test "inactive" do
+    acc = account!(%{is_active: false})
+    assert {:inoperable, :inactive} = ExMailAccounts.capability(acc)
+  end
+
+  test "graph provider" do
+    acc = account!(%{provider: "graph"})
+    assert {:inoperable, :provider_unsupported} = ExMailAccounts.capability(acc)
+  end
+
+  test "incomplete settings" do
+    for s <- [
+          %{},
+          Map.delete(@settings, "host"),
+          Map.delete(@settings, "port"),
+          Map.delete(@settings, "username")
+        ] do
+      acc =
+        account!(%{name: "n#{map_size(s)}#{:erlang.unique_integer([:positive])}", settings: s})
+
+      assert {:inoperable, :incomplete_settings} = ExMailAccounts.capability(acc)
+    end
+  end
+
+  test "no credential: nil ref, and a ref not owned by the account" do
+    acc = account!(%{}, false)
+    assert {:inoperable, :no_credential} = ExMailAccounts.capability(acc)
+
+    other = account!(%{name: "other"})
+    stolen = %Account{acc | credential_ref: other.credential_ref}
+    assert {:inoperable, :no_credential} = ExMailAccounts.capability(stolen)
+
+    gone = %Account{acc | credential_ref: Ecto.UUID.generate()}
+    assert {:inoperable, :no_credential} = ExMailAccounts.capability(gone)
+  end
+
+  test "key unavailable (Review Focus 4) without raising" do
+    acc = account!()
+    assert {:inoperable, :key_unavailable} = ExMailAccounts.capability(acc, @bad_keys)
+  end
+
+  test "sandbox mode" do
+    assert {:sandbox_capable, :mode_sandbox} = ExMailAccounts.capability(account!())
+  end
+
+  test "real account under a sandbox ceiling (Review Focus 2)" do
+    acc = account!(%{send_mode: "real"})
+    assert {:sandbox_capable, :ceiling_sandbox} = ExMailAccounts.capability(acc)
+
+    assert {:sandbox_capable, :ceiling_sandbox} =
+             ExMailAccounts.capability(acc, max_mode: :sandbox)
+  end
+
+  test "last test failed" do
+    acc = %Account{account!(%{send_mode: "real"}) | last_test_status: "failed"}
+    assert {:sandbox_capable, :last_test_failed} = ExMailAccounts.capability(acc, max_mode: :real)
+  end
+
+  test "real capable" do
+    acc = account!(%{send_mode: "real"})
+    assert {:real_capable, nil} = ExMailAccounts.capability(acc, max_mode: :real)
+    Application.put_env(:ex_mail_accounts, :max_mode, :real)
+    assert {:real_capable, nil} = ExMailAccounts.capability(acc)
+  end
+
+  test "accepts an id; unknown and bad input" do
+    acc = account!()
+    assert {:sandbox_capable, :mode_sandbox} = ExMailAccounts.capability(acc.id)
+    assert {:inoperable, :not_found} = ExMailAccounts.capability(Ecto.UUID.generate())
+    assert {:inoperable, :not_found} = ExMailAccounts.capability("nope")
+    assert {:inoperable, :invalid} = ExMailAccounts.capability(nil)
+    assert {:inoperable, :invalid} = ExMailAccounts.capability(42)
+    assert {:inoperable, :invalid} = ExMailAccounts.capability(acc, :bad)
+  end
+
+  test "Mode.effective and max_mode" do
+    real = %Account{send_mode: "real"}
+    sb = %Account{send_mode: "sandbox"}
+    assert Mode.effective(real, max_mode: :real) == :real
+    assert Mode.effective(real, max_mode: :sandbox) == :sandbox
+    assert Mode.effective(sb, max_mode: :real) == :sandbox
+    assert Mode.effective(real, max_mode: "real") == :sandbox
+    assert Mode.effective(real, []) == :sandbox
+    Application.put_env(:ex_mail_accounts, :max_mode, :real)
+    assert Mode.effective(real, []) == :real
+    assert ExMailAccounts.max_mode([]) == :real
+    assert ExMailAccounts.max_mode(max_mode: :sandbox) == :sandbox
+    Application.put_env(:ex_mail_accounts, :max_mode, :bogus)
+    assert ExMailAccounts.max_mode([]) == :sandbox
+  end
+end

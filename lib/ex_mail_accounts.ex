@@ -93,6 +93,18 @@ defmodule ExMailAccounts do
     end
   end
 
+  @doc """
+  What the account can do: `{:real_capable | :sandbox_capable | :inoperable, cause}`.
+  Accepts an account or an id. Computed, never stored; no decrypt, no audit, no network.
+  """
+  @spec capability(Account.t() | String.t(), keyword) ::
+          {:real_capable | :sandbox_capable | :inoperable, atom | nil}
+  defdelegate capability(account_or_id, opts \\ []), to: ExMailAccounts.Capability
+
+  @doc "The boot ceiling (`:real | :sandbox`) from `opts[:max_mode]` or app env; default `:sandbox`."
+  @spec max_mode(keyword) :: :real | :sandbox
+  defdelegate max_mode(opts \\ []), to: ExMailAccounts.Mode
+
   @secret_name "smtp_password"
   @secret_type "smtp.password"
   @secret_owner_type "mail_account"
