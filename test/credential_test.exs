@@ -16,7 +16,7 @@ defmodule ExMailAccounts.CredentialTest do
     with {:ok, pw} <- ExMailAccounts.fetch_password(account, opts), do: {:ok, pw}
   end
 
-  test "set stores the password in ex_secrets owned by the account" do
+  test "set stores the password in secret_keeper owned by the account" do
     acc = create!()
 
     assert {:ok, %Account{credential_ref: ref} = up} =
@@ -24,7 +24,7 @@ defmodule ExMailAccounts.CredentialTest do
 
     assert is_binary(ref)
 
-    assert {:ok, meta} = ExSecrets.describe(ref, repo: TestRepo)
+    assert {:ok, meta} = SecretKeeper.describe(ref, repo: TestRepo)
     assert meta.owner_type == "mail_account"
     assert meta.owner_id == acc.id
     assert meta.name == "smtp_password"
@@ -57,7 +57,7 @@ defmodule ExMailAccounts.CredentialTest do
     acc = create!()
 
     {:ok, foreign} =
-      ExSecrets.put({"site", "1"}, "smtp_password", "smtp.password", "theirs", repo: TestRepo)
+      SecretKeeper.put({"site", "1"}, "smtp_password", "smtp.password", "theirs", repo: TestRepo)
 
     acc = acc |> Account.credential_changeset(foreign) |> TestRepo.update!()
 
@@ -65,15 +65,15 @@ defmodule ExMailAccounts.CredentialTest do
     assert {:ok, up} = ExMailAccounts.set_password(acc.id, "mine")
     assert up.credential_ref != foreign
     assert {:ok, "mine"} = revealed(up)
-    assert {:ok, v} = ExSecrets.fetch(foreign, repo: TestRepo)
-    assert ExSecrets.Value.reveal(v) == "theirs"
+    assert {:ok, v} = SecretKeeper.fetch(foreign, repo: TestRepo)
+    assert SecretKeeper.Value.reveal(v) == "theirs"
   end
 
   test "clear removes the secret and the ref" do
     acc = create!()
     {:ok, a1} = ExMailAccounts.set_password(acc.id, "one")
     assert {:ok, %Account{credential_ref: nil}} = ExMailAccounts.clear_password(acc.id)
-    assert {:error, :not_found} = ExSecrets.describe(a1.credential_ref, repo: TestRepo)
+    assert {:error, :not_found} = SecretKeeper.describe(a1.credential_ref, repo: TestRepo)
     assert {:ok, %Account{credential_ref: nil}} = ExMailAccounts.clear_password(acc.id)
     assert {:error, :not_found} = ExMailAccounts.clear_password(Ecto.UUID.generate())
   end
@@ -82,19 +82,19 @@ defmodule ExMailAccounts.CredentialTest do
     acc = create!()
 
     {:ok, foreign} =
-      ExSecrets.put({"site", "1"}, "smtp_password", "smtp.password", "theirs", repo: TestRepo)
+      SecretKeeper.put({"site", "1"}, "smtp_password", "smtp.password", "theirs", repo: TestRepo)
 
     acc |> Account.credential_changeset(foreign) |> TestRepo.update!()
 
     assert {:ok, %Account{credential_ref: nil}} = ExMailAccounts.clear_password(acc.id)
-    assert {:ok, _} = ExSecrets.describe(foreign, repo: TestRepo)
+    assert {:ok, _} = SecretKeeper.describe(foreign, repo: TestRepo)
   end
 
   test "delete_account removes the secret" do
     acc = create!()
     {:ok, a1} = ExMailAccounts.set_password(acc.id, "one")
     assert {:ok, _} = ExMailAccounts.delete_account(acc.id)
-    assert {:error, :not_found} = ExSecrets.describe(a1.credential_ref, repo: TestRepo)
+    assert {:error, :not_found} = SecretKeeper.describe(a1.credential_ref, repo: TestRepo)
   end
 
   test "invalid passwords are :invalid and change nothing" do
@@ -120,7 +120,7 @@ defmodule ExMailAccounts.CredentialTest do
     {:ok, up} = ExMailAccounts.set_password(acc.id, "hunter2-unique")
     refute inspect(up) =~ "hunter2-unique"
     refute inspect(up.settings) =~ "hunter2-unique"
-    {:ok, meta} = ExSecrets.describe(up.credential_ref, repo: TestRepo)
+    {:ok, meta} = SecretKeeper.describe(up.credential_ref, repo: TestRepo)
     refute inspect(meta) =~ "hunter2-unique"
   end
 
@@ -160,11 +160,11 @@ defmodule ExMailAccounts.CredentialTest do
     assert {:ok, "in-tx"} = revealed(up)
   end
 
-  describe "ExMailAccounts acts as :system towards ex_secrets" do
+  describe "ExMailAccounts acts as :system towards secret_keeper" do
     @user_actor [actor: {:user, 1}]
 
     defp denied_rows do
-      TestRepo.query!("select count(*)::int from ex_secrets_audit where action = 'denied'").rows
+      TestRepo.query!("select count(*)::int from secret_keeper_audit where action = 'denied'").rows
     end
 
     test "a caller's :actor changes nothing and writes no denied audit row" do
@@ -182,7 +182,7 @@ defmodule ExMailAccounts.CredentialTest do
       assert {:real_capable, nil} = ExMailAccounts.capability(set.id, @user_actor)
 
       assert {:ok, _} = ExMailAccounts.delete_account(acc.id, @user_actor)
-      assert {:error, :not_found} = ExSecrets.describe(set.credential_ref, repo: TestRepo)
+      assert {:error, :not_found} = SecretKeeper.describe(set.credential_ref, repo: TestRepo)
       assert denied_rows() == [[0]]
     end
   end

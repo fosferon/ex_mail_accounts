@@ -12,7 +12,7 @@ defmodule ExMailAccounts do
     * `:invalid` – bad input, bad options or a missing repo
     * `:not_found` – no account with that id
     * `:conflict` – a duplicate name, or a second default for the owner
-    * `:key_unavailable` – the ex_secrets key cannot be read
+    * `:key_unavailable` – the secret_keeper key cannot be read
     * `:no_credential` – no usable stored password
     * `:decryption_failed` – the stored password could not be decrypted
     * `:no_account` – `deliver/3` found no account for the scope
@@ -60,7 +60,7 @@ defmodule ExMailAccounts do
   stored value; a key given as `nil` is removed. `settings: %{}` changes nothing.
 
   Changing the `"host"` setting in the merged result (compared trimmed and
-  case-insensitively, including removing it) clears the stored password: the account's own ex_secrets secret is
+  case-insensitively, including removing it) clears the stored password: the account's own secret_keeper secret is
   deleted and `credential_ref` becomes nil, all in one atomic unit, so a password is never
   sent to a server it was not entered for. Changing `"port"`, `"username"`, `"ssl"` or
   `"tls"` keeps the password (STARTTLS is forced for non-loopback hosts, so those changes
@@ -215,7 +215,7 @@ defmodule ExMailAccounts do
   end
 
   @doc """
-  Deletes an account and its own ex_secrets credential. The secret is found the same way
+  Deletes an account and its own secret_keeper credential. The secret is found the same way
   as in `clear_password/2`: through `credential_ref` when it points at the account's own
   secret, else by lookup (owner `{"mail_account", id}`, name `"smtp_password"`), so a lost
   ref is recovered. A secret owned by anyone else is never deleted.
@@ -297,7 +297,7 @@ defmodule ExMailAccounts do
   it holds that transaction (and its connection) open for up to 30 s.
 
   Options: `:context` (text label stored on the row), `:max_mode` (can only lower the app
-  env ceiling, see `max_mode/1`), `:resolver`, `:repo`, `:prefix`, and the ex_secrets
+  env ceiling, see `max_mode/1`), `:resolver`, `:repo`, `:prefix`, and the secret_keeper
   storage options (`:key_provider`, `:policy`, `:audit_sink`, `:store`). Telemetry:
   `[:ex_mail_accounts, :deliver]` span with metadata `%{account_id, owner_type, mode,
   status}`. Never raises.
@@ -385,7 +385,7 @@ defmodule ExMailAccounts do
   `:provider_unsupported`, `:no_credential`, `:key_unavailable` or `:decryption_failed`;
   when the account exists those also record `"failed"` with a short reason.
 
-  Options besides `:repo`/`:prefix` and the ex_secrets options: `:probe_timeout` (ms,
+  Options besides `:repo`/`:prefix` and the secret_keeper options: `:probe_timeout` (ms,
   default 15 000) and `:connect_to` (`{host, port}` to dial instead of the stored endpoint;
   honoured only when `config :ex_mail_accounts, allow_connect_to: true`, which only the
   test configuration sets, and ignored otherwise).
@@ -464,7 +464,7 @@ defmodule ExMailAccounts do
   @secret_owner_type "mail_account"
 
   @doc """
-  Stores the SMTP password in ex_secrets (owner `{"mail_account", id}`, name `"smtp_password"`)
+  Stores the SMTP password in secret_keeper (owner `{"mail_account", id}`, name `"smtp_password"`)
   and records `credential_ref`. Sets again update the same secret. The secret write and the
   account update succeed or fail together.
   """
@@ -508,8 +508,8 @@ defmodule ExMailAccounts do
   def fetch_password(%Account{credential_ref: ref, id: id}, opts)
       when is_binary(ref) and is_list(opts) do
     with {:ok, ^ref} <- owned_ref(id, ref, opts),
-         {:ok, value} <- ExSecrets.fetch(ref, secrets_opts(opts)),
-         pw when is_binary(pw) <- ExSecrets.Value.reveal(value) do
+         {:ok, value} <- SecretKeeper.fetch(ref, secrets_opts(opts)),
+         pw when is_binary(pw) <- SecretKeeper.Value.reveal(value) do
       {:ok, pw}
     else
       {:ok, _other} -> {:error, :no_credential}
@@ -521,9 +521,9 @@ defmodule ExMailAccounts do
 
   def fetch_password(_, _), do: {:error, :no_credential}
 
-  # The ex_secrets options this library forwards: storage and key settings only, always
+  # The secret_keeper options this library forwards: storage and key settings only, always
   # as `:system`. The caller's `:actor` (and every other option) stays here: the host
-  # authorises who may manage accounts; ex_secrets sees the library acting for itself.
+  # authorises who may manage accounts; secret_keeper sees the library acting for itself.
   @secrets_keys [:repo, :prefix, :key_provider, :policy, :audit_sink, :store]
 
   @doc false
@@ -544,10 +544,10 @@ defmodule ExMailAccounts do
   defp upsert_secret(%Account{id: id} = account, password, opts) do
     case find_secret(account, opts) do
       {:ok, ref} ->
-        ExSecrets.update(ref, password, secrets_opts(opts)) |> secret_result()
+        SecretKeeper.update(ref, password, secrets_opts(opts)) |> secret_result()
 
       :none ->
-        ExSecrets.put(
+        SecretKeeper.put(
           {@secret_owner_type, id},
           @secret_name,
           @secret_type,
@@ -564,7 +564,7 @@ defmodule ExMailAccounts do
   defp delete_secret(account, opts) do
     case find_secret(account, opts) do
       {:ok, ref} ->
-        case ExSecrets.delete(ref, secrets_opts(opts)) do
+        case SecretKeeper.delete(ref, secrets_opts(opts)) do
           :ok -> :ok
           {:error, :not_found} -> :ok
           {:error, reason} -> {:error, map_secret_error(reason, :write)}
@@ -589,7 +589,7 @@ defmodule ExMailAccounts do
   end
 
   defp lookup_secret(id, opts) do
-    case ExSecrets.lookup(
+    case SecretKeeper.lookup(
            {@secret_owner_type, id},
            @secret_name,
            secrets_opts(opts)
@@ -602,7 +602,7 @@ defmodule ExMailAccounts do
   end
 
   defp owned_ref(id, ref, opts) do
-    case ExSecrets.describe(ref, secrets_opts(opts)) do
+    case SecretKeeper.describe(ref, secrets_opts(opts)) do
       {:ok, %{owner_type: @secret_owner_type, owner_id: ^id}} -> {:ok, ref}
       {:ok, _other_owner} -> :none
       {:error, :not_found} -> :none
@@ -685,7 +685,7 @@ defmodule ExMailAccounts do
   end
 
   # Inside a caller's transaction a unique violation would abort it, so the write runs in a
-  # savepoint that is rolled back on failure (same pattern as ExSecrets.Store.Ecto).
+  # savepoint that is rolled back on failure (same pattern as SecretKeeper.Store.Ecto).
   defp write(changeset, op, repo, rp) do
     if repo.in_transaction?() do
       repo.query!("SAVEPOINT ex_mail_accounts_write")

@@ -6,13 +6,13 @@ defmodule ExMailAccounts.TestMigration do
   use Ecto.Migration
 
   def up do
-    ExSecrets.Migration.up()
+    SecretKeeper.Migration.up()
     ExMailAccounts.Migration.up()
   end
 
   def down do
     ExMailAccounts.Migration.down()
-    ExSecrets.Migration.down()
+    SecretKeeper.Migration.down()
   end
 end
 

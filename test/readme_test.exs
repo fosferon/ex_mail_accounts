@@ -10,13 +10,10 @@ defmodule ExMailAccounts.ReadmeTest do
   @readme File.read!("README.md")
 
   test "Install snippet matches mix.exs" do
-    assert @readme =~ ~s({:ex_mail_accounts, github: "fosferon/ex_mail_accounts", tag: "v0.1.0"})
-    assert @readme =~ ~s({:ex_secrets, github: "fosferon/ex_secrets", tag: "v0.1.0"})
-
-    assert File.read!("mix.exs") =~
-             ~s({:ex_secrets, github: "fosferon/ex_secrets", tag: "v0.1.0"})
-
-    assert File.read!("mix.exs") =~ ~s(version: "0.1.0")
+    assert @readme =~ ~s({:ex_mail_accounts, "~> 0.2"})
+    assert File.read!("mix.exs") =~ ~s({:secret_keeper, "~> 0.2"})
+    assert File.read!("mix.exs") =~ ~s(@version "0.2.0")
+    assert @readme =~ "Version 0.2.0."
     assert Application.fetch_env!(:swoosh, :api_client) == false
   end
 
@@ -89,13 +86,13 @@ defmodule ExMailAccounts.ReadmeTest do
       use Ecto.Migration
 
       def up do
-        ExSecrets.Migration.up()
+        SecretKeeper.Migration.up()
         ExMailAccounts.Migration.up()
       end
 
       def down do
         ExMailAccounts.Migration.down()
-        ExSecrets.Migration.down()
+        SecretKeeper.Migration.down()
       end
     end
 

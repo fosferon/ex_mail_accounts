@@ -45,11 +45,11 @@ defmodule ExMailAccounts.DeliverCommitTest do
     for aid <- ids, do: _ = ExMailAccounts.delete_account(aid)
 
     TestRepo.delete_all(
-      from(s in "ex_secrets", where: s.owner_type == "mail_account" and s.owner_id in ^ids)
+      from(s in "secret_keeper", where: s.owner_type == "mail_account" and s.owner_id in ^ids)
     )
 
     TestRepo.delete_all(
-      from(a in "ex_secrets_audit",
+      from(a in "secret_keeper_audit",
         where: a.owner_type == "mail_account" and a.owner_id in ^ids
       )
     )

@@ -1,7 +1,7 @@
 defmodule ExMailAccounts.Account do
   @moduledoc """
   Ecto schema for `mail_accounts`: non-secret SMTP settings plus a reference to the
-  credential in ex_secrets.
+  credential in secret_keeper.
 
   `settings` keys (strings): `"host"`, `"port"` (1..65535), `"ssl"` (boolean, implicit TLS),
   `"tls"` (`"always" | "never" | "if_available"`, STARTTLS) and `"username"`.

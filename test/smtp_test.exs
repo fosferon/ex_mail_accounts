@@ -324,7 +324,7 @@ defmodule ExMailAccounts.SMTPTest do
       assert up.last_test_at == nil
       assert up.last_test_status == nil
       assert up.last_error == nil
-      assert {:error, :not_found} = ExSecrets.describe(ref, repo: TestRepo)
+      assert {:error, :not_found} = SecretKeeper.describe(ref, repo: TestRepo)
       assert {:error, :no_credential} = ExMailAccounts.fetch_password(up)
     end
 
@@ -443,7 +443,7 @@ defmodule ExMailAccounts.SMTPTest do
 
       assert {:ok, reloaded} = ExMailAccounts.get_account(acc.id)
       assert reloaded.credential_ref == ref
-      assert {:ok, _} = ExSecrets.describe(ref, repo: TestRepo)
+      assert {:ok, _} = SecretKeeper.describe(ref, repo: TestRepo)
     end
   end
 

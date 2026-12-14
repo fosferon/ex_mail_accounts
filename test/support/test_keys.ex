@@ -1,6 +1,6 @@
 defmodule ExMailAccounts.TestKeys do
-  @moduledoc "Test-only ExSecrets key provider with one fixed key; `unavailable: true` simulates an unreadable key file."
-  @behaviour ExSecrets.KeyProvider
+  @moduledoc "Test-only SecretKeeper key provider with one fixed key; `unavailable: true` simulates an unreadable key file."
+  @behaviour SecretKeeper.KeyProvider
 
   @impl true
   def current_key_id(opts) do

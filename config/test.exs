@@ -12,7 +12,7 @@ config :ex_mail_accounts, ExMailAccounts.TestRepo,
   pool_size: 5,
   log: false
 
-config :ex_secrets,
+config :secret_keeper,
   repo: ExMailAccounts.TestRepo,
   key_provider: {ExMailAccounts.TestKeys, current: "k1", key: :binary.copy("K", 32)}
 

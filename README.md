@@ -5,7 +5,7 @@ forces the From address, honours a sandbox that a boot ceiling caps, logs every 
 says whether an account can send for real and, if not, why.
 
 - An account belongs to an owner: `{owner_type, owner_id}`. The SMTP password lives in
-  `ex_secrets`, never in the account row.
+  `secret_keeper`, never in the account row.
 - Every `deliver/3` call with a resolvable account writes one `mail_deliveries` row.
 - Sandbox mode captures the message in the row and sends nothing. A config ceiling keeps a
   staging host from ever sending for real.
@@ -15,24 +15,21 @@ says whether an account can send for real and, if not, why.
   `:delivery_failed`, `:provider_unsupported`.
 - The password appears in no log line, error, telemetry metadata, delivery row or `inspect`.
 
-Version 0.1.0. Requires Elixir 1.15 or later and PostgreSQL. SMTP only: there is no Graph
+Version 0.2.0. Requires Elixir 1.15 or later and PostgreSQL. SMTP only: there is no Graph
 provider and no inbound mail.
 
 ## Install
 
-The repository is private. Add it, and `ex_secrets`, as git dependencies (fetched over HTTPS):
+Add it to your dependencies. It brings in [`secret_keeper`](https://hex.pm/packages/secret_keeper),
+which stores the SMTP passwords:
 
 ```elixir
 def deps do
   [
-    {:ex_mail_accounts, github: "fosferon/ex_mail_accounts", tag: "v0.1.0"},
-    {:ex_secrets, github: "fosferon/ex_secrets", tag: "v0.1.0"}
+    {:ex_mail_accounts, "~> 0.2"}
   ]
 end
 ```
-
-The machine running `mix deps.get` needs HTTPS credentials for both repositories (a git
-credential helper or a token).
 
 Swoosh needs an HTTP client setting even when you only use SMTP. Add this to the host config,
 or configure a client if you use one elsewhere:
@@ -41,7 +38,7 @@ or configure a client if you use one elsewhere:
 config :swoosh, :api_client, false
 ```
 
-Set up `ex_secrets` first (key provider, keyring): see its README. Its `:repo` should be the
+Set up `secret_keeper` first (key provider, keyring): see its README. Its `:repo` should be the
 same repo as this library's.
 
 ## Configure
@@ -81,7 +78,7 @@ never raises a `:sandbox` config.
 
 ## Create the tables
 
-Call both migrations from one host migration, `ExSecrets.Migration` first. Both are safe to
+Call both migrations from one host migration, `SecretKeeper.Migration` first. Both are safe to
 run twice.
 
 ```elixir
@@ -89,13 +86,13 @@ defmodule MyApp.Repo.Migrations.AddMailAccounts do
   use Ecto.Migration
 
   def up do
-    ExSecrets.Migration.up()
+    SecretKeeper.Migration.up()
     ExMailAccounts.Migration.up()
   end
 
   def down do
     ExMailAccounts.Migration.down()
-    ExSecrets.Migration.down()
+    SecretKeeper.Migration.down()
   end
 end
 ```
@@ -162,9 +159,9 @@ repo: it also clears the password and the last test result when they no longer a
 {:ok, account} = ExMailAccounts.clear_password(account.id)
 ```
 
-`set_password/3` writes the secret to `ex_secrets` (owner `{"mail_account", id}`, name
+`set_password/3` writes the secret to `secret_keeper` (owner `{"mail_account", id}`, name
 `"smtp_password"`) and stores its id in `credential_ref`. Both happen in one transaction when
-`ex_secrets` and this library use the same repo. A second call replaces the password.
+`secret_keeper` and this library use the same repo. A second call replaces the password.
 
 A change of `"host"` through `update_account/3` deletes the stored password, so a password is
 never sent to a server it was not entered for. A change of port, username, `ssl` or `tls` keeps
@@ -198,7 +195,7 @@ The first cause that applies wins, in this order:
 1. `:provider_unsupported`: the provider is not `"smtp"`.
 2. `:incomplete_settings`: no host, no integer port or no username.
 3. `:no_credential`: no usable stored password.
-4. `:key_unavailable`: the `ex_secrets` key cannot be read.
+4. `:key_unavailable`: the `secret_keeper` key cannot be read.
 5. `:mode_sandbox`: the account's `send_mode` is `"sandbox"`.
 6. `:ceiling_sandbox`: the config ceiling (or the per-call `:max_mode`) is `:sandbox`.
 7. `:last_test_failed`: the last `test/2` failed.
@@ -341,12 +338,12 @@ with its CA bundle and network, does.
   Without one every real send and test fails with "no system CA certificates available".
 - The `:gen_smtp` logger runs at `:info` or above (its `mimemail` logs To, Cc and Subject at
   debug level).
-- `config :ex_secrets, repo:` is the same repo as `config :ex_mail_accounts, repo:`, so the
+- `config :secret_keeper, repo:` is the same repo as `config :ex_mail_accounts, repo:`, so the
   password write and `credential_ref` are atomic.
 - The go-live gate above passed for each account before it was switched to real.
 - Treat `{:ok, :captured}` as not delivered in production: it means the message was only
   recorded. Alert on it, or check `capability/2` before relying on mail going out.
-- Alert when `capability/2` returns `{:sandbox_capable, :key_unavailable}`: the ex_secrets key
+- Alert when `capability/2` returns `{:sandbox_capable, :key_unavailable}`: the secret_keeper key
   cannot be read, and every message is being captured instead of sent.
 
 ## Known limits
@@ -365,15 +362,15 @@ Read these before sending real mail.
   the same way; on staging that loses the capture.
 - An SMTP send inside a caller transaction holds that transaction, and its connection, open for
   up to 30 seconds.
-- The password write and `credential_ref` are atomic only when `ex_secrets` and
+- The password write and `credential_ref` are atomic only when `secret_keeper` and
   `ex_mail_accounts` use the same repo.
-- Each real send fetches the password: it writes one ex_secrets `fetch` audit row and touches
+- Each real send fetches the password: it writes one secret_keeper `fetch` audit row and touches
   the secret row. Inside a caller transaction that row stays locked until the transaction
   ends, which includes the SMTP send.
-- There is no access-policy layer. This library calls ex_secrets as `:system` and ignores a
+- There is no access-policy layer. This library calls secret_keeper as `:system` and ignores a
   caller's `:actor`; the host's admin decides who may create, edit or delete accounts.
 - There is no Graph provider and no inbound mail.
 
 ## License
 
-See `LICENSE`.
+MIT. See `LICENSE`.
